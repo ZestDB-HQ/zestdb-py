@@ -61,6 +61,12 @@ class FakeServer:
 
     def drop_connections(self) -> None:
         for c in self._clients:
+            # shutdown() sends the FIN at once; on Linux, close() alone does not while another
+            # thread is blocked in recv() on the socket, and the client then gets a reset
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
             c.close()
         self._clients.clear()
 
