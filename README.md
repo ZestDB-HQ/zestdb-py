@@ -1,7 +1,7 @@
-# zestdb-python
+# zestdb-py
 
-[![CI/CD](https://github.com/ZestDB-HQ/zestdb-python/actions/workflows/ci.yml/badge.svg)](https://github.com/ZestDB-HQ/zestdb-python/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/zestdb-python)](https://pypi.org/project/zestdb-python/)
+[![CI/CD](https://github.com/ZestDB-HQ/zestdb-py/actions/workflows/ci.yml/badge.svg)](https://github.com/ZestDB-HQ/zestdb-py/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/zestdb-py)](https://pypi.org/project/zestdb-py/)
 
 Official Python client for ZestDB.
 
@@ -11,26 +11,26 @@ For everything about the ZestDB server itself, see the [ZestDB documentation](ht
 
 ## Requirements
 
-- Python 3.14 or later
+- Python 3.11 or later
 - A reachable ZestDB server
 
 ## Installation
 
 ```bash
-uv add zestdb-python
+uv add zestdb-py
 ```
 
 or with pip:
 
 ```bash
-pip install zestdb-python
+pip install zestdb-py
 ```
 
 ## Development
 
 ```bash
-git clone https://github.com/ZestDB-HQ/zestdb-python.git
-cd zestdb-python
+git clone https://github.com/ZestDB-HQ/zestdb-py.git
+cd zestdb-py
 uv sync
 uv build
 ```

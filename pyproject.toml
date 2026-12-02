@@ -1,22 +1,25 @@
 [project]
-name = "zestdb-python"
+name = "zestdb-py"
 version = "0.1.0"
 description = "Official Python client for ZestDB, a disk-persistent key-value database written in C++"
 readme = "README.md"
 authors = [
     { name = "Adam Benahmed", email = "adam.benahmeed@gmail.com" }
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/ZestDB-HQ/zestdb-python"
-Repository = "https://github.com/ZestDB-HQ/zestdb-python"
+Homepage = "https://github.com/ZestDB-HQ/zestdb-py"
+Repository = "https://github.com/ZestDB-HQ/zestdb-py"
 ZestDB = "https://github.com/ZestDB-HQ/ZestDB"
 
 [project.scripts]
-zestdb-python = "zestdb_python:main"
+zestdb-py = "zestdb:main"
 
 [build-system]
 requires = ["uv_build>=0.12.6,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "zestdb"

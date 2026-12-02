@@ -8,6 +8,13 @@ on:
   workflow_dispatch:
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx ruff check --output-format=github
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -22,11 +29,11 @@ jobs:
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [lint, build]
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/p/zestdb-python
+      url: https://pypi.org/p/zestdb-py
     permissions:
       id-token: write
     steps:
