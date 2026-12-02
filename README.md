@@ -54,6 +54,11 @@ Admin commands (users, scripts, configuration, archives) live under `client.admi
 
 Use `tls=True` outside a trusted network, with `cert="ca.pem"` to check the server certificate. Without TLS, or without `cert`, the client emits `zestdb.InsecureConnectionWarning`.
 
+## Documentation
+
+- [Guide](docs/guide.md): connecting, values, expiration, pattern commands, pipelines, administration, errors.
+- [API reference](docs/api.md): every function, class, enum, exception and constant of the package.
+
 ## Development
 
 ```bash
@@ -72,7 +77,7 @@ The GitHub Actions pipeline ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 ```bash
 uv version --bump patch   # updates the version in pyproject.toml
 git commit -am "Release vX.Y.Z"
-git tag vX.Y.Z
+git tag -a vX.Y.Z -m "Release vX.Y.Z"   # annotated: --follow-tags skips lightweight tags
 git push --follow-tags
 ```
 

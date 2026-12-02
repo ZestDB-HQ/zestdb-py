@@ -1,0 +1,980 @@
+# API reference
+
+Everything below is importable from the `zestdb` package. This page is generated from the docstrings of the source code; see the [guide](guide.md) for a walkthrough.
+
+- [Connecting](#connecting)
+- [Client](#client)
+- [Admin](#admin)
+- [Pipeline](#pipeline)
+- [Module functions](#module-functions)
+- [Enums](#enums)
+- [Result objects](#result-objects)
+- [Exceptions](#exceptions)
+- [Constants and type aliases](#constants-and-type-aliases)
+
+## Connecting
+
+### `zestdb.connect()`
+
+```python
+zestdb.connect(host: str = 'localhost', *, port: int = 7321, username: str, password: str, tls: bool = False, cert: str | os.PathLike[str] | None = None, timeout: float | None = 5.0, connect_timeout: float | None = 5.0, retry_on_disconnect: bool = True) -> Client
+```
+
+Open a connection, run the TLS handshake if asked, authenticate, and return the Client.
+
+**Args**
+
+- `host`: Host name, IPv4 or IPv6 address. Every address it resolves to is tried in turn.
+- `port`: The server's `DBPort`.
+- `username`: 1 to 64 characters, without `.`, whitespace, quote or backslash.
+- `password`: Never sent as is: the client sends sha256(username + password).
+- `tls`: Encrypt the connection (server started with `useSSL: true`). Without it, the authentication token travels in clear and InsecureConnectionWarning is emitted.
+- `cert`: PEM file of the CA (or self-signed certificate) that checks the server, host name included. With `tls` and no `cert`, the certificate is not checked and InsecureConnectionWarning is emitted. Ignored without `tls`.
+- `timeout`: Seconds to wait for each reply; None waits forever.
+- `connect_timeout`: Seconds for the TCP connection, the TLS handshake and authentication.
+- `retry_on_disconnect`: Reconnect when the server closed an idle connection. A request is only sent again if it never left; it is never replayed after being sent.
+
+**Raises**
+
+- `ConnectionError`: The host cannot be resolved or reached, or the connection closed.
+- `TimeoutError`: The server did not answer in time.
+- `TLSError`: The TLS handshake failed or the certificate was refused.
+- `AuthenticationError`: Wrong credentials, or the user is locked out for 60 s.
+- `ValueError`: Invalid username or port.
+
+## Client
+
+An authenticated connection to a ZestDB server. Create it with `zestdb.connect()`.
+
+Each command runs at once; a non-zero return code raises the matching ZestError subclass.
+One TCP connection guarded by a lock: a client can be shared between threads.
+Use it as a context manager to close the connection on exit.
+
+### Properties and connection methods
+
+#### `client.admin`
+
+*Property* → `Admin`
+
+The admin commands, run on this client's connection.
+
+#### `client.host`
+
+*Property* → `str`
+
+The host name or address given to `connect()`.
+
+#### `client.port`
+
+*Property* → `int`
+
+The server port.
+
+#### `client.username`
+
+*Property* → `str`
+
+The authenticated user.
+
+#### `client.tls`
+
+*Property* → `bool`
+
+True if the connection uses TLS.
+
+#### `client.address`
+
+*Property* → `tuple[str, int]`
+
+The IP address and port actually used after DNS resolution.
+
+#### `client.closed`
+
+*Property* → `bool`
+
+True once `close()` was called.
+
+#### `client.pipeline()`
+
+```python
+client.pipeline(*, raise_on_error: bool = True) -> Pipeline
+```
+
+Return a new Pipeline that sends its commands in one frame through this client.
+
+**Args**
+
+- `raise_on_error`: If True, `execute()` raises the first error; otherwise errors are returned in the result list.
+
+#### `client.execute_command()`
+
+```python
+client.execute_command(command: str) -> Reply
+```
+
+Send a raw command, written as the server reads it, and return its reply.
+
+A non-zero return code does not raise; a lost connection still raises ConnectionError.
+Use it for commands this client does not cover yet.
+
+#### `client.close()`
+
+```python
+client.close() -> None
+```
+
+Close the connection. Calling it again does nothing; the client cannot be reused.
+
+### Commands
+
+#### `client.get()`
+
+```python
+client.get(key: str, default: Value = None, *, raw: bool = False) -> Value
+```
+
+Return the value of `key`.
+
+Stored text that is valid JSON comes back decoded (`"42"` gives 42, an object gives a dict);
+any other text comes back as a str.
+
+**Args**
+
+- `key`: The key.
+- `default`: Returned when the key does not exist or has expired. A stored `null` also gives None.
+- `raw`: Return the stored text exactly, without JSON decoding.
+
+#### `client.exists()`
+
+```python
+client.exists(key: str) -> bool
+```
+
+Return True if `key` exists and has not expired.
+
+#### `client.ttl()`
+
+```python
+client.ttl(key: str) -> int
+```
+
+Return the seconds left before `key` expires, rounded up.
+
+Returns TTL_PERSISTENT (-1) for a key without a TTL and TTL_MISSING (-2) for a missing key.
+
+#### `client.count()`
+
+```python
+client.count(match: Match | str | None = None, pattern: str | None = None) -> int
+```
+
+Return the number of live keys, or of the keys matching `pattern`. Values are not read.
+
+**Args**
+
+- `match`: How `pattern` selects keys. Give both `match` and `pattern`, or neither.
+- `pattern`: The pattern, without whitespace.
+
+#### `client.keys()`
+
+```python
+client.keys(match: Match | str | None = None, pattern: str | None = None, *, limit: int | None = None) -> list[str]
+```
+
+Return the live keys, sorted, or the keys matching `pattern`. Values are not read.
+
+**Args**
+
+- `match`: How `pattern` selects keys. Give both `match` and `pattern`, or neither.
+- `pattern`: The pattern, without whitespace.
+- `limit`: Return only the `limit` smallest keys.
+
+#### `client.get_by()`
+
+```python
+client.get_by(match: Match | str, pattern: str, *, limit: int | None = None) -> dict[str, Value]
+```
+
+Return the entries whose key matches `pattern`, values decoded like `get()`.
+
+**Args**
+
+- `match`: How `pattern` selects keys.
+- `pattern`: The pattern, without whitespace.
+- `limit`: Return at most `limit` entries, counted across all shards.
+
+#### `client.info()`
+
+```python
+client.info() -> Info
+```
+
+Return the database summary. Allowed to the read role.
+
+#### `client.help()`
+
+```python
+client.help() -> str
+```
+
+Return the server's help text.
+
+#### `client.set()`
+
+```python
+client.set(key: str, value: Value, *, ttl: Duration | None = None, expire_at: Timestamp | None = None) -> None
+```
+
+Store `value` under `key`, replacing any previous value and TTL.
+
+A str is stored as is; any other value as JSON.
+
+**Args**
+
+- `key`: The key.
+- `value`: The value.
+- `ttl`: Expire the key after this duration (`setex`).
+- `expire_at`: Expire the key at this date (`setexat`).
+
+**Raises**
+
+- `ValueError`: Both `ttl` and `expire_at` are given.
+- `EmptyValueError`: `value` is the empty string.
+
+#### `client.setnx()`
+
+```python
+client.setnx(key: str, value: Value) -> bool
+```
+
+Store `value` under `key` only if the key does not exist; an expired key counts as absent.
+
+**Returns**
+
+True if the key was created, False if it already existed.
+
+#### `client.cas()`
+
+```python
+client.cas(key: str, expected: str, new: Value) -> bool
+```
+
+Replace the value of `key` with `new` only if it currently equals `expected`.
+
+The TTL is kept.
+
+**Args**
+
+- `key`: The key.
+- `expected`: The stored text, compared byte for byte.
+- `new`: The new value, converted like in `set()`.
+
+**Returns**
+
+True if the value was replaced, False if it differed.
+
+**Raises**
+
+- `TypeError`: `expected` is not a str.
+
+#### `client.incr()`
+
+```python
+client.incr(key: str, amount: int = 1) -> int
+```
+
+Atomically add `amount` to the integer stored at `key` and return the result.
+
+A missing key counts as 0; the TTL is kept.
+
+**Raises**
+
+- `NotAnIntegerError`: The stored value is not a 64-bit integer.
+- `IntegerOverflowError`: The result would leave the 64-bit integer range.
+
+#### `client.decr()`
+
+```python
+client.decr(key: str, amount: int = 1) -> int
+```
+
+Atomically subtract `amount` from the integer stored at `key` and return the result.
+
+A missing key counts as 0; the TTL is kept.
+
+**Raises**
+
+- `NotAnIntegerError`: The stored value is not a 64-bit integer.
+- `IntegerOverflowError`: The result would leave the 64-bit integer range.
+
+#### `client.delete()`
+
+```python
+client.delete(key: str) -> bool
+```
+
+Delete `key`. Return True if it existed.
+
+#### `client.expire()`
+
+```python
+client.expire(key: str, seconds: Duration) -> bool
+```
+
+Make `key` expire after `seconds`. Return False if the key does not exist.
+
+#### `client.expireat()`
+
+```python
+client.expireat(key: str, when: Timestamp) -> bool
+```
+
+Make `key` expire at `when`. Return False if the key does not exist.
+
+#### `client.persist()`
+
+```python
+client.persist(key: str) -> bool
+```
+
+Remove the TTL of `key`. Return False if the key does not exist.
+
+#### `client.set_by()`
+
+```python
+client.set_by(match: Match | str, pattern: str, value: Value, *, limit: int | None = None) -> int
+```
+
+Store `value` in every key matching `pattern` and return how many keys changed.
+
+Each key keeps its TTL.
+
+**Args**
+
+- `match`: How `pattern` selects keys.
+- `pattern`: The pattern, without whitespace.
+- `value`: The value, converted like in `set()`.
+- `limit`: Change only the `limit` smallest matching keys.
+
+#### `client.delete_by()`
+
+```python
+client.delete_by(match: Match | str, pattern: str, *, limit: int | None = None) -> int
+```
+
+Delete every key matching `pattern` and return how many were deleted.
+
+**Args**
+
+- `match`: How `pattern` selects keys.
+- `pattern`: The pattern, without whitespace.
+- `limit`: Delete only the `limit` smallest matching keys.
+
+#### `client.call()`
+
+```python
+client.call(function: str, *args: Value) -> Value
+```
+
+Run a Lua function registered by a script and return its result, decoded like `get()`.
+
+Each argument is sent as a str; a non-str argument is converted to JSON first.
+Needs the write role.
+
+**Raises**
+
+- `FunctionNotFoundError`: No registered function has this name.
+- `ScriptError`: The function raised an error; `message` holds it.
+- `TriggerRejectedError`: A trigger rejected a write of the function.
+- `ScriptLimitExceededError`: The function exceeded its instruction, memory or nesting limit.
+
+## Admin
+
+The admin commands, reached as `client.admin`; they share the client's connection.
+
+They need the admin role: a user without it gets PermissionDeniedError on the first call.
+
+#### `client.admin.user_add()`
+
+```python
+client.admin.user_add(name: str, password: str, role: Role | str = Role.WRITE) -> None
+```
+
+Create a user.
+
+**Args**
+
+- `name`: 1 to 64 characters, without `.`, whitespace, quote or backslash.
+- `password`: The password. It travels in the command: without TLS, this warns.
+- `role`: The user's role.
+
+**Raises**
+
+- `UserExistsError`: A user of that name already exists.
+- `InvalidRoleError`: The role is unknown.
+
+#### `client.admin.user_passwd()`
+
+```python
+client.admin.user_passwd(name: str, password: str) -> None
+```
+
+Change a user's password and close its open connections.
+
+The password travels in the command: without TLS, this warns.
+
+**Raises**
+
+- `UserNotFoundError`: No user of that name.
+
+#### `client.admin.user_role()`
+
+```python
+client.admin.user_role(name: str, role: Role | str) -> None
+```
+
+Change a user's role; its open connections get it from their next command.
+
+**Raises**
+
+- `UserNotFoundError`: No user of that name.
+- `InvalidRoleError`: The role is unknown.
+- `LastAdminError`: The change would leave no admin.
+
+#### `client.admin.user_del()`
+
+```python
+client.admin.user_del(name: str) -> None
+```
+
+Delete a user and close its open connections.
+
+**Raises**
+
+- `UserNotFoundError`: No user of that name.
+- `LastAdminError`: The change would leave no admin.
+
+#### `client.admin.users()`
+
+```python
+client.admin.users() -> list[User]
+```
+
+Return the users and their roles, sorted by name.
+
+#### `client.admin.script_load()`
+
+```python
+client.admin.script_load(name: str, code: str) -> None
+```
+
+Save a Lua script as `<DbPath>/scripts/<name>.lua` and register what it defines.
+
+A script of the same name is replaced; if the new one fails to load, the old one stays.
+
+**Args**
+
+- `name`: 1 to 64 letters, digits, `_` or `-`.
+- `code`: The Lua source.
+
+**Raises**
+
+- `ScriptError`: The script could not be loaded; `message` says why.
+
+#### `client.admin.script_reload()`
+
+```python
+client.admin.script_reload(name: str | None = None) -> ReloadResult
+```
+
+Reload `<DbPath>/scripts/<name>.lua` after editing it on disk, or the whole folder.
+
+**Args**
+
+- `name`: The script to reload; None reloads every script of the folder.
+
+**Raises**
+
+- `ScriptNotFoundError`: The script file does not exist.
+- `ScriptError`: The script could not be loaded.
+
+#### `client.admin.script_del()`
+
+```python
+client.admin.script_del(name: str) -> None
+```
+
+Delete a script with its functions and triggers.
+
+**Raises**
+
+- `ScriptNotFoundError`: No script of that name.
+
+#### `client.admin.scripts()`
+
+```python
+client.admin.scripts() -> ScriptList
+```
+
+Return the loaded scripts, functions and triggers.
+
+#### `client.admin.get_config()`
+
+```python
+client.admin.get_config() -> dict[str, Any]
+```
+
+Return the active configuration, as the server sends it.
+
+#### `client.admin.set_config()`
+
+```python
+client.admin.set_config(param: ConfigParam | str, value: str | float | bool) -> None
+```
+
+Change a configuration parameter at once; the server also writes it to `config.yaml`.
+
+**Args**
+
+- `param`: The parameter, named as the server names it.
+- `value`: A bool is sent as `true` / `false`, anything else with `str()`; no whitespace.
+
+**Raises**
+
+- `UnknownConfigParamError`: The parameter does not exist.
+- `InvalidConfigValueError`: The value is invalid or out of range.
+- `ConfigNotReloadableError`: The parameter only changes in `config.yaml`, after a restart.
+
+#### `client.admin.reload()`
+
+```python
+client.admin.reload() -> None
+```
+
+Reload the configuration from `config.yaml`.
+
+**Raises**
+
+- `ReloadFailedError`: The file could not be read; the current configuration is kept.
+
+#### `client.admin.flush()`
+
+```python
+client.admin.flush() -> None
+```
+
+Force in-memory data to disk and clear the WAL.
+
+#### `client.admin.save()`
+
+```python
+client.admin.save() -> None
+```
+
+Create a zip archive of the database.
+
+The server does not return its name: use `list_saves()[-1]` or `info().last_archive`.
+
+**Raises**
+
+- `ArchiveFailedError`: The archive could not be created, or another one is in progress.
+
+#### `client.admin.list_saves()`
+
+```python
+client.admin.list_saves() -> list[str]
+```
+
+Return the archive file names, oldest first.
+
+#### `client.admin.restore()`
+
+```python
+client.admin.restore(archive: str) -> None
+```
+
+Replace the whole database with an archive. Everything written since it is lost.
+
+**Args**
+
+- `archive`: A file name from `list_saves()`, not a path.
+
+**Raises**
+
+- `ArchiveNotFoundError`: No such archive.
+- `InvalidArchiveError`: The archive is unreadable; the database is left unchanged.
+- `RestoreFailedError`: The restore failed; the database keeps its data.
+- `ReplicaReadOnlyError`: The server is a replica.
+
+## Pipeline
+
+Commands queued and sent in one frame: one round trip and one WAL write on the server.
+
+Create it with `client.pipeline()`. Every command method of Client (and of `pipeline.admin`)
+checks its arguments, queues the command and returns the pipeline, so calls chain.
+`execute()` sends the queue. It is not a transaction: each command succeeds or fails alone.
+Used as a context manager, a queue left unexecuted is discarded.
+
+**Attributes**
+
+- `admin`: The admin commands, queued in this pipeline.
+- `raise_on_error`: If True, `execute()` raises the first error; otherwise errors are returned in the result list.
+
+Every command method of [Client](#commands) and [Admin](#admin) is also available on a pipeline (admin ones as `pipeline.admin.*`): it queues the command and returns the pipeline.
+
+#### `pipeline.execute()`
+
+```python
+pipeline.execute() -> list[Any]
+```
+
+Send the queue in one frame and return one result per command, in order.
+
+Each result is converted as the matching Client method converts it. The queue is
+emptied, even when an exception is raised.
+
+**Raises**
+
+- `ZestError`: With `raise_on_error`, the first failed command's error; its `results` attribute holds every result, failed commands as exceptions.
+- `PayloadTooLargeError`: The frame would exceed 64 MiB; nothing is sent.
+- `ConnectionError`: The connection failed; the commands are not replayed.
+
+#### `pipeline.reset()`
+
+```python
+pipeline.reset() -> None
+```
+
+Empty the queue without sending anything.
+
+#### `zestdb.PipelineAdmin`
+
+The admin commands of a pipeline, reached as `pipeline.admin`.
+
+Each method queues its command in the pipeline and returns the pipeline, like Pipeline's own methods.
+
+## Module functions
+
+### `zestdb.quote()`
+
+```python
+zestdb.quote(value: str) -> str
+```
+
+Put a value between double quotes, escaping `\` and `"` the way the server reads them.
+
+### `zestdb.token()`
+
+```python
+zestdb.token(username: str, password: str) -> str
+```
+
+The sha256(username + password) token sent to authenticate.
+
+### `zestdb.error_for_code()`
+
+```python
+zestdb.error_for_code(code: int) -> type[ZestError]
+```
+
+Return the exception class for a return code; an unknown code maps to its family, else ZestError.
+
+### `zestdb.replication_lag()`
+
+```python
+zestdb.replication_lag(primary: Client, replica: Client) -> int
+```
+
+Writes the replica still has to apply: the primary's next_seq minus the replica's.
+
+## Enums
+
+Every enum is a `StrEnum` (`ReturnCode` is an `IntEnum`), so an equal str or int is accepted anywhere.
+
+### `zestdb.Match`
+
+How a pattern selects keys in `count`, `keys`, `get_by`, `set_by` and `delete_by`.
+
+| Member | Value | Meaning |
+| --- | --- | --- |
+| `PREFIX` | `"sw"` | The key starts with the pattern. |
+| `SUFFIX` | `"ew"` | The key ends with the pattern. |
+| `CONTAINS` | `"ct"` | The key contains the pattern. |
+| `REGEX` | `"re"` | The whole key matches an ECMAScript regex, without back-references. |
+
+### `zestdb.Role`
+
+A user's role: what commands it may run.
+
+| Member | Value | Meaning |
+| --- | --- | --- |
+| `READ` | `"read"` | Read commands and `info`. |
+| `WRITE` | `"write"` | Read and write commands, and `call`. |
+| `ADMIN` | `"admin"` | Every command, including those of `client.admin`. |
+| `REPLICA` | `"replica"` | Only the replication handshake, for a replica server. |
+
+### `zestdb.ReplicationRole`
+
+The replication role of a server, in `Info.replication`.
+
+| Member | Value | Meaning |
+| --- | --- | --- |
+| `PRIMARY` | `"primary"` |  |
+| `REPLICA` | `"replica"` |  |
+
+### `zestdb.ConfigParam`
+
+Parameters `client.admin.set_config()` can change at runtime; values are the server's names.
+
+| Member | Value | Meaning |
+| --- | --- | --- |
+| `SEG_SIZE` | `"SegSize"` |  |
+| `MAX_KEY_SIZE` | `"MaxKeySize"` |  |
+| `MAX_VALUE_SIZE` | `"MaxValueSize"` |  |
+| `CACHE_SIZE` | `"CacheSize"` |  |
+| `COMPACTING_INTERVAL` | `"CompactingInterval"` |  |
+| `FLUSH_INTERVAL` | `"FlushInterval"` |  |
+| `NETWORK_VALIDATION` | `"NetworkValidationStr"` |  |
+| `IS_DEBUG` | `"isDebug"` |  |
+| `JSON_ONLY` | `"jsonOnly"` |  |
+| `READ_ONLY` | `"readOnly"` |  |
+| `ARCHIVE_CREATION_DELAY` | `"ArchiveCreationDelay"` |  |
+| `AUTO_ARCHIVE_SAVING` | `"AutoArchiveSaving"` |  |
+
+### `zestdb.ReturnCode`
+
+Every server return code, named after `ResultType::Code`; each non-zero code has its exception.
+
+Members are named after the server's codes (`SUCCESS = 0`, `KEY_NOT_FOUND = 200`, ...); see the [exceptions table](#exceptions) for every code.
+
+## Result objects
+
+All are frozen dataclasses.
+
+### `zestdb.Reply`
+
+Fields: `code, response, affected_rows, raw_response`
+
+One server reply, as returned by `Client.execute_command()`.
+
+**Attributes**
+
+- `code`: The return code; a plain int when the server sends a code this client does not know.
+- `response`: The decoded `response` field: a str, or a list or dict for bulk commands.
+- `affected_rows`: The number of entries read or modified.
+- `raw_response`: The response exactly as the server sent it.
+
+#### `Reply.ok`
+
+*Property* → `bool`
+
+True if the command succeeded (code 0).
+
+### `zestdb.Info`
+
+Fields: `keys, disk_bytes, cache_hit_ratio, last_archive, replication, raw`
+
+The database summary returned by `Client.info()`.
+
+**Attributes**
+
+- `keys`: Number of keys, counting expired ones until the next compaction drops them.
+- `disk_bytes`: Size of every file of the database folder.
+- `cache_hit_ratio`: Share of reads served from the cache since startup; None before the first read.
+- `last_archive`: The latest archive, or None.
+- `replication`: The replication state, or None when replication is off.
+- `raw`: The server's JSON reply, for fields this client does not expose yet.
+
+### `zestdb.Archive`
+
+Fields: `name, date`
+
+A database archive created by `save`.
+
+**Attributes**
+
+- `name`: The archive file name, as `restore()` takes it.
+- `date`: When the archive was created.
+
+### `zestdb.ReplicationInfo`
+
+Fields: `role, next_seq, history_id, replicas, connected, primary`
+
+The replication state of a server.
+
+**Attributes**
+
+- `role`: Whether the server is a primary or a replica.
+- `next_seq`: On a primary, the sequence number of its next write; on a replica, the next one it expects.
+- `history_id`: The primary's history id; None on a replica.
+- `replicas`: On a primary, the number of replicas streaming from it; None on a replica.
+- `connected`: On a replica, whether it is linked to its primary; None on a primary.
+- `primary`: On a replica, the primary's address; None on a primary.
+
+### `zestdb.User`
+
+Fields: `name, role`
+
+A server user, as listed by `client.admin.users()`.
+
+**Attributes**
+
+- `name`: The user name.
+- `role`: The user's role.
+
+### `zestdb.ScriptList`
+
+Fields: `scripts, functions, triggers`
+
+The loaded Lua scripts, as listed by `client.admin.scripts()`; each list is sorted by name.
+
+**Attributes**
+
+- `scripts`: Script names.
+- `functions`: Functions registered for `call`.
+- `triggers`: Registered triggers.
+
+### `zestdb.ReloadResult`
+
+Fields: `loaded, failed`
+
+The outcome of `client.admin.script_reload()`.
+
+**Attributes**
+
+- `loaded`: Scripts loaded or reloaded.
+- `failed`: Scripts that failed to load; the server logs why.
+
+## Exceptions
+
+Base class of every error raised by zestdb.
+
+**Attributes**
+
+- `code`: The server return code, or None for an error raised by the client itself.
+- `message`: The Lua error message for codes 600, 603 and 604; empty otherwise.
+- `response`: The `response` field of the server reply.
+- `affected_rows`: The `affectedRows` field of the server reply.
+- `command`: The command that failed, or None.
+- `results`: Set by `Pipeline.execute()`: one result or exception per queued command.
+
+#### `ZestError.retryable`
+
+*Property* → `bool`
+
+True if retrying the same command later may succeed (rate limit or lost connection).
+
+Errors from the server are grouped in families by the hundreds of their code, so you can catch broadly (`zestdb.DataError`) or precisely (`zestdb.KeyExistsError`). A code this client does not know raises its family, or `ZestError`.
+
+```
+Exception
+└── ZestError
+    ├── ConnectionError        (also builtins.ConnectionError)
+    │   ├── TLSError
+    │   └── TimeoutError       (also builtins.TimeoutError)
+    ├── ProtocolError
+    ├── RequestError           1xx
+    ├── DataError              2xx
+    ├── AccessError            3xx
+    ├── ConfigError            4xx
+    ├── ServerError            5xx
+    └── ScriptingError         6xx
+InsecureConnectionWarning (UserWarning)
+```
+
+`zestdb.ConnectionError` and `zestdb.TimeoutError` are left out of `__all__`, so `from zestdb import *` does not shadow the builtins. Write them `zestdb.ConnectionError` and `zestdb.TimeoutError`.
+
+### Client-side errors
+
+| Exception | Description |
+| --- | --- |
+| `ConnectionError` | The connection could not be opened, or was lost. |
+| `TLSError` | The TLS handshake failed or the server certificate was refused. |
+| `TimeoutError` | The server did not answer in time. |
+| `ProtocolError` | The server sent a reply the client cannot read. |
+| `InsecureConnectionWarning` | The connection or a password travels without TLS, or the server certificate is not checked. |
+
+### Server return codes
+
+| Code | Exception | Family | Meaning |
+| ---: | --- | --- | --- |
+| 100 | `NoCommandError` | `RequestError` | The command is empty or only whitespace. |
+| 101 | `UnknownCommandError` | `RequestError` | The command name, or the `script` sub-command, does not exist. |
+| 102 | `MissingKeyError` | `RequestError` | The command needs a key. |
+| 103 | `MissingValueError` | `RequestError` | The command needs a value, or `script load` needs the code. |
+| 104 | `MissingPatternError` | `RequestError` | A mode was given without a pattern. |
+| 105 | `MissingArgumentsError` | `RequestError` | Not enough arguments. |
+| 106 | `InvalidModeError` | `RequestError` | The `delby` mode is not `re`, `sw`, `ct` or `ew`. |
+| 107 | `InvalidRegexError` | `RequestError` | Invalid mode, or a regex that is invalid, too complex or uses back-references. |
+| 108 | `InvalidLimitError` | `RequestError` | `lim` is not followed by a whole number. |
+| 109 | `InvalidTtlError` | `RequestError` | The TTL is not a positive integer. |
+| 110 | `MalformedBatchError` | `RequestError` | A command length in the request frame does not match its content. |
+| 111 | `PayloadTooLargeError` | `RequestError` | The request exceeds 64 MiB (1 MiB before authentication). |
+| 112 | `InvalidIncrementError` | `RequestError` | The `incr` / `decr` increment is not an integer. |
+| 113 | `InvalidValueFormatError` | `RequestError` | A value is not between double quotes, or something follows it. |
+| 200 | `KeyNotFoundError` | `DataError` | The key does not exist, was deleted or has expired. |
+| 201 | `InvalidKeyError` | `DataError` | The key is longer than `MaxKeySize`. |
+| 202 | `ValueTooLargeError` | `DataError` | The value is longer than `MaxValueSize`. |
+| 203 | `EmptyValueError` | `DataError` | The value is empty. |
+| 204 | `JsonOnlyError` | `DataError` | `jsonOnly` is enabled and the value is not valid JSON. |
+| 205 | `NotAnIntegerError` | `DataError` | `incr` / `decr` on a value that is not a 64-bit integer; it is left unchanged. |
+| 206 | `IntegerOverflowError` | `DataError` | `incr` / `decr` would leave the 64-bit integer range; the value is left unchanged. |
+| 207 | `KeyExistsError` | `DataError` | `setnx` on an existing key. `setnx()` returns False instead; seen via `execute_command`. |
+| 208 | `ValueMismatchError` | `DataError` | `cas` found another value. `cas()` returns False instead; seen via `execute_command`. |
+| 209 | `ArchiveNotFoundError` | `DataError` | `restore`: no such archive in `ArchiveStoragePath`. |
+| 210 | `InvalidArchiveError` | `DataError` | `restore`: the archive is unreadable or unsafe; the database is left unchanged. |
+| 300 | `AuthenticationError` | `AccessError` | Wrong user or password, or the user is locked out for 60 s after 5 failures. |
+| 301 | `PermissionDeniedError` | `AccessError` | The user's role does not allow this command. |
+| 302 | `SessionRevokedError` | `AccessError` | The user was deleted or its password changed; the connection is closed. |
+| 303 | `ReadOnlyError` | `AccessError` | `readOnly` is enabled and the command writes. |
+| 304 | `RateLimitedError` | `AccessError` | The user's rate or bandwidth limit is exceeded; the command was not run. Retry later. |
+| 305 | `UserExistsError` | `AccessError` | `user add`: a user of that name already exists. |
+| 306 | `UserNotFoundError` | `AccessError` | No user of that name. |
+| 307 | `InvalidUserNameError` | `AccessError` | The user name is empty, too long, or holds a `.`, whitespace, a quote or a backslash. |
+| 308 | `InvalidRoleError` | `AccessError` | The role is not `read`, `write`, `admin` or `replica`. |
+| 309 | `LastAdminError` | `AccessError` | The change would leave no admin. |
+| 310 | `ReplicaNotAllowedError` | `AccessError` | `replicate`: the replica's address is not in `allowedReplicas`. |
+| 311 | `NotPrimaryError` | `AccessError` | `replicate`: this instance is itself a replica. |
+| 312 | `ReplicaReadOnlyError` | `AccessError` | A write, `call` or `restore` sent to a replica. |
+| 400 | `UnknownConfigParamError` | `ConfigError` | Unknown `scfg` parameter. |
+| 401 | `InvalidConfigValueError` | `ConfigError` | The `scfg` value is invalid or out of range. |
+| 402 | `ConfigNotReloadableError` | `ConfigError` | The setting cannot change at runtime: edit `config.yaml` and restart. |
+| 403 | `ReloadFailedError` | `ConfigError` | `config.yaml` could not be read; the current configuration is kept. |
+| 500 | `InternalError` | `ServerError` | The command raised an unexpected exception on the server. |
+| 501 | `ReadFailedError` | `ServerError` | The value could not be read, failed its checksum, or could not be decompressed. |
+| 502 | `WriteFailedError` | `ServerError` | The value, or a script file, could not be written. |
+| 503 | `WalWriteFailedError` | `ServerError` | The write was applied but could not be logged in the WAL. |
+| 504 | `ArchiveFailedError` | `ServerError` | `save` could not create the archive, or an archive or restore is in progress. |
+| 505 | `RestoreFailedError` | `ServerError` | `restore` failed; the database keeps its previous data. |
+| 600 | `ScriptError` | `ScriptingError` | A script failed to load or raised an error; `message` holds the Lua error. |
+| 601 | `ScriptNotFoundError` | `ScriptingError` | No script of that name. |
+| 602 | `FunctionNotFoundError` | `ScriptingError` | `call`: no registered function of that name. |
+| 603 | `TriggerRejectedError` | `ScriptingError` | A `before` trigger rejected the write; `message` holds the Lua error. |
+| 604 | `ScriptLimitExceededError` | `ScriptingError` | A script exceeded its instruction, memory or nesting limit; see `message`. |
+
+## Constants and type aliases
+
+### Constants
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `zestdb.DEFAULT_PORT` | `7321` | The server's default TCP port (`DBPort`). |
+| `zestdb.DEFAULT_TIMEOUT` | `5.0` | Default timeout, in seconds, for connecting and for each reply. |
+| `zestdb.MAX_KEY_SIZE` | `256` | The server's internal key size limit, in UTF-8 bytes; the configured `MaxKeySize` may be lower. |
+| `zestdb.MAX_USERNAME_LENGTH` | `64` | Longest user name the server accepts. |
+| `zestdb.MAX_REQUEST_SIZE` | `64 * 1024 * 1024` | Largest request payload after authentication, in bytes. |
+| `zestdb.MAX_AUTH_REQUEST_SIZE` | `1024 * 1024` | Largest request payload before authentication, in bytes. |
+| `zestdb.MAX_SCRIPT_NESTING` | `16` | Deepest nesting of Lua `zest.call` calls and triggers. |
+| `zestdb.TTL_PERSISTENT` | `-1` | `ttl()` result for a key without a TTL. |
+| `zestdb.TTL_MISSING` | `-2` | `ttl()` result for a key that does not exist. |
+
+### Type aliases
+
+| Alias | Type | Meaning |
+| --- | --- | --- |
+| `zestdb.Value` | `str \| int \| float \| bool \| dict[str, Any] \| list[Any] \| None` | A value sent to or read from the server. A non-str value is stored as JSON. |
+| `zestdb.Key` | `str` | A key: a non-empty str without whitespace. |
+| `zestdb.Duration` | `int \| datetime.timedelta` | A relative duration: whole seconds, or a timedelta rounded up to the next second. |
+| `zestdb.Timestamp` | `int \| datetime.datetime` | An absolute date: milliseconds since the Unix epoch, or a timezone-aware datetime. |
+
+`zestdb.__version__` holds the installed package version.
