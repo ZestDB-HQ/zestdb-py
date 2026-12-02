@@ -1,0 +1,102 @@
+"""Wire format: request framing, value quoting and reply parsing (see ZestDB docs/protocol.md)."""
+
+import hashlib
+import json
+import struct
+from typing import Any
+
+from ._errors import ProtocolError
+from ._types import Reply, ReturnCode
+
+_LENGTH = struct.Struct("!I")
+_DECODER = json.JSONDecoder()
+_WHITESPACE = " \t\r\n"
+
+
+def quote(value: str) -> str:
+    """Put a value between double quotes, escaping `\\` and `"` the way the server reads them."""
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def token(username: str, password: str) -> str:
+    """The sha256(username + password) token sent to authenticate."""
+    return hashlib.sha256((username + password).encode()).hexdigest()
+
+
+def encode_value(value: Any) -> str:
+    """A str is sent as is; anything else as JSON."""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(name)
+
+
+def decode_value(text: str) -> Any:
+    """Decode a stored text that is valid JSON; return any other text unchanged."""
+    try:
+        return json.loads(text, parse_constant=_reject_constant)
+    except ValueError:
+        return text
+
+
+def build_frame(commands: list[str]) -> bytes:
+    """One request: a 4-byte length, then each command as a 4-byte length and its bytes."""
+    body = b"".join(
+        _LENGTH.pack(len(raw)) + raw for raw in (c.encode() for c in commands)
+    )
+    return _LENGTH.pack(len(body)) + body
+
+
+def parse_replies(data: bytes, count: int) -> list[Reply] | None:
+    """Parse `count` replies from what was received so far, or return None if more bytes are needed.
+
+    Replies carry no length: they are JSON objects separated by whitespace, and an embedded JSON value
+    may itself hold newlines, so each object is decoded in turn rather than split on separators.
+    """
+    text = data.decode("utf-8", errors="replace")
+    replies: list[Reply] = []
+    pos = 0
+    while len(replies) < count:
+        while pos < len(text) and text[pos] in _WHITESPACE:
+            pos += 1
+        if pos == len(text):
+            return None
+        try:
+            obj, end = _DECODER.raw_decode(text, pos)
+        except json.JSONDecodeError:
+            return None  # an incomplete object; a malformed one ends in a timeout
+        if not isinstance(obj, dict) or "code" not in obj:
+            raise ProtocolError(f"unexpected reply: {text[pos:end][:200]!r}")
+        replies.append(_to_reply(obj, text[pos:end]))
+        pos = end
+    if text[pos:].strip(_WHITESPACE):
+        raise ProtocolError("the server sent more replies than commands")
+    return replies
+
+
+def _to_reply(obj: dict[str, Any], source: str) -> Reply:
+    code = obj["code"]
+    try:
+        code = ReturnCode(code)
+    except ValueError:
+        pass  # a code from a newer server
+    return Reply(
+        code,
+        obj.get("response", ""),
+        int(obj.get("affectedRows", 0)),
+        _raw_response(obj, source),
+    )
+
+
+def _raw_response(obj: dict[str, Any], source: str) -> str:
+    response = obj.get("response", "")
+    if isinstance(response, str):
+        return response
+    # The server writes {"affectedRows":N,"code":N,"response":<value>} with the value last and verbatim
+    marker = source.find('"response":')
+    if marker == -1:
+        return json.dumps(response, ensure_ascii=False)
+    return source[marker + len('"response":') : -1]

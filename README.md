@@ -26,12 +26,42 @@ or with pip:
 pip install zestdb-py
 ```
 
+## Usage
+
+```python
+import zestdb
+from zestdb import Match
+
+with zestdb.connect("localhost", username="bob", password="s3cret") as client:
+    client.set("user:1", {"name": "Bob"})  # non-str values are stored as JSON
+    client.set("session:42", "token", ttl=3600)
+    print(client.get("user:1"))  # {'name': 'Bob'}
+    print(client.get("absent", default="?"))  # '?'
+
+    client.incr("visits")
+    if not client.setnx("lock:job", "me"):
+        print("already taken")
+
+    users = client.get_by(Match.PREFIX, "user:", limit=100)
+
+    # Several commands in one round trip
+    with client.pipeline() as p:
+        p.set("a", "1").incr("a").get("a")
+        print(p.execute())  # [None, 2, 2]
+```
+
+Admin commands (users, scripts, configuration, archives) live under `client.admin`. Every non-zero return code raises a typed exception under `zestdb.ZestError`, such as `zestdb.AuthenticationError` or `zestdb.KeyExistsError`.
+
+Use `tls=True` outside a trusted network, with `cert="ca.pem"` to check the server certificate. Without TLS, or without `cert`, the client emits `zestdb.InsecureConnectionWarning`.
+
 ## Development
 
 ```bash
 git clone https://github.com/ZestDB-HQ/zestdb-py.git
 cd zestdb-py
 uv sync
+uv run pytest
+uvx ruff check
 uv build
 ```
 

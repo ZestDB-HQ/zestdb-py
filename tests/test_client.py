@@ -1,0 +1,281 @@
+import ast
+import datetime
+import hashlib
+import time
+import warnings
+from pathlib import Path
+
+import pytest
+from conftest import PASSWORD, USER, reply
+
+import zestdb
+from zestdb._protocol import build_frame, parse_replies
+
+# --- protocol ----------------------------------------------------------------------------------------
+
+
+def test_frame_layout():
+    assert build_frame(["get a"]) == b"\x00\x00\x00\x09\x00\x00\x00\x05get a"
+
+
+def test_quote_escapes_backslash_and_quote():
+    assert zestdb.quote('a "b" \\c') == '"a \\"b\\" \\\\c"'
+
+
+def test_token_is_sha256_of_username_and_password():
+    assert zestdb.token("bob", "bob") == hashlib.sha256(b"bobbob").hexdigest()
+
+
+def test_parse_replies_waits_for_every_reply():
+    first = reply(0, "a", 1).encode()
+    assert parse_replies(first + b"\r\n\r\n", 2) is None
+    replies = parse_replies(first + b"\r\n\r\n" + reply(200).encode() + b"\n", 2)
+    assert [r.code for r in replies] == [0, 200]
+
+
+def test_parse_replies_does_not_split_inside_embedded_json():
+    # An embedded JSON value may hold "}\n" and "\r\n\r\n"; splitting on separators would break it
+    tricky = '{"a": "x",\r\n\r\n "b": {}\n}'
+    data = (
+        reply(0, tricky, 1).encode() + b"\r\n\r\n" + reply(0, "ok", 1).encode() + b"\n"
+    )
+    replies = parse_replies(data, 2)
+    assert replies[0].response == {"a": "x", "b": {}}
+    assert replies[0].raw_response == tricky
+    assert replies[1].response == "ok"
+
+
+def test_parse_replies_rejects_extra_replies():
+    with pytest.raises(zestdb.ProtocolError):
+        parse_replies((reply() + "\n" + reply() + "\n").encode(), 1)
+
+
+# --- errors ------------------------------------------------------------------------------------------
+
+
+def test_error_classes():
+    assert zestdb.error_for_code(207) is zestdb.KeyExistsError
+    assert zestdb.error_for_code(299) is zestdb.DataError  # unknown code: its family
+    assert zestdb.error_for_code(999) is zestdb.ZestError
+    timeout = zestdb.TimeoutError("x")
+    assert isinstance(timeout, TimeoutError) and isinstance(timeout, ConnectionError)
+    assert timeout.retryable and not zestdb.KeyExistsError().retryable
+    assert (
+        "ConnectionError" not in zestdb.__all__ and "TimeoutError" not in zestdb.__all__
+    )
+
+
+# --- client against the fake server ------------------------------------------------------------------
+
+
+def test_connect_warns_without_tls(server):
+    with pytest.warns(zestdb.InsecureConnectionWarning):
+        zestdb.connect(
+            "127.0.0.1", port=server.port, username=USER, password=PASSWORD
+        ).close()
+
+
+def test_wrong_password_raises_authentication_error(server):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", zestdb.InsecureConnectionWarning)
+        with pytest.raises(zestdb.AuthenticationError) as info:
+            zestdb.connect(
+                "127.0.0.1", port=server.port, username=USER, password="wrong"
+            )
+    assert info.value.code == 300
+
+
+def test_connection_refused_raises_connection_error():
+    with pytest.raises(zestdb.ConnectionError), warnings.catch_warnings():
+        warnings.simplefilter("ignore", zestdb.InsecureConnectionWarning)
+        zestdb.connect(
+            "127.0.0.1", port=1, username=USER, password=PASSWORD, connect_timeout=1
+        )
+
+
+def test_values_round_trip(client):
+    text = 'a "quoted" \\ value with spaces'
+    client.set("k", text)
+    assert client.get("k") == text
+    client.set("user:1", {"name": "Bob", "tags": [1, 2]})
+    assert client.get("user:1") == {"name": "Bob", "tags": [1, 2]}
+    client.set("n", "42")
+    assert client.get("n") == 42  # stored text that is JSON comes back decoded
+    assert client.get("n", raw=True) == "42"
+
+
+def test_raw_returns_the_exact_stored_text(client):
+    client.set("doc", '{ "a" :  1 }')
+    assert client.get("doc") == {"a": 1}
+    assert client.get("doc", raw=True) == '{ "a" :  1 }'
+
+
+def test_missing_key(client):
+    assert client.get("absent") is None
+    assert client.get("absent", default="?") == "?"
+    assert client.delete("absent") is False
+    assert client.exists("absent") is False
+
+
+def test_atomic_commands(client):
+    assert client.setnx("lock", "me") is True
+    assert client.setnx("lock", "you") is False
+    client.set("balance", "100")
+    assert client.cas("balance", "100", "80") is True
+    assert client.cas("balance", "100", "60") is False
+    assert client.incr("visits") == 1
+    assert client.incr("visits", 5) == 6
+    assert client.decr("visits") == 5
+    with pytest.raises(TypeError):
+        client.cas("balance", 80, "1")
+
+
+def test_ttl_forms_build_the_right_command(client, server):
+    client.set("a", "1", ttl=datetime.timedelta(seconds=1.2))
+    when = datetime.datetime(2030, 1, 1, tzinfo=datetime.UTC)
+    client.set("b", "1", expire_at=when)
+    assert server.commands[-2:] == [
+        'setex a 2 "1"',
+        f'setexat b {int(when.timestamp() * 1000)} "1"',
+    ]
+    with pytest.raises(ValueError):
+        client.set("c", "1", ttl=5, expire_at=when)
+
+
+def test_get_by_returns_a_dict(client):
+    client.set("user:1", "a")
+    client.set("user:2", "b")
+    client.set("other", "c")
+    assert client.get_by(zestdb.Match.PREFIX, "user:") == {"user:1": "a", "user:2": "b"}
+
+
+def test_errors_are_typed(client):
+    client.set("text", "hello")
+    with pytest.raises(zestdb.NotAnIntegerError) as info:
+        client.incr("text")
+    assert info.value.code == 205 and info.value.command == "incr text 1"
+    with pytest.raises(zestdb.ScriptError) as info:
+        client.call("f", True, {"a": 1})
+    assert info.value.message == "lib.lua:3: JSON expected"
+
+
+def test_call_arguments_are_converted_like_values(client, server):
+    with pytest.raises(zestdb.ScriptError):
+        client.call("transfer", "alice", 20, True)
+    assert server.commands[-1] == 'call transfer "alice" "20" "true"'
+
+
+def test_arguments_are_checked_before_sending(client, server):
+    with pytest.raises(ValueError):
+        client.get("a key")
+    with pytest.raises(ValueError):
+        client.count(zestdb.Match.PREFIX)
+    with pytest.raises(ValueError):
+        client.keys("xx", "a")
+    with pytest.raises(ValueError):
+        client.admin.user_add("bad.name", "pw")
+    assert server.commands == []
+
+
+def test_execute_command_never_raises_on_a_code(client):
+    r = client.execute_command("get absent")
+    assert r.code == zestdb.ReturnCode.KEY_NOT_FOUND and not r.ok
+
+
+# --- pipeline ----------------------------------------------------------------------------------------
+
+
+def test_pipeline_runs_in_one_frame(client, server):
+    with client.pipeline() as p:
+        p.set("a", "1").incr("a").get("a").get("absent").setnx("a", "x")
+        assert len(p) == 5
+        assert p.execute() == [None, 2, 2, None, False]
+        assert len(p) == 0
+    assert server.commands[-5:] == [
+        'set a "1"',
+        "incr a 1",
+        "get a",
+        "get absent",
+        'setnx a "x"',
+    ]
+
+
+def test_pipeline_errors(client):
+    client.set("text", "hello")
+    p = client.pipeline()
+    p.incr("text").get("text")
+    with pytest.raises(zestdb.NotAnIntegerError) as info:
+        p.execute()
+    assert isinstance(info.value.results[0], zestdb.NotAnIntegerError)
+    assert info.value.results[1] == "hello"
+
+    p = client.pipeline(raise_on_error=False)
+    results = p.incr("text").get("text").execute()
+    assert isinstance(results[0], zestdb.NotAnIntegerError) and results[1] == "hello"
+
+
+def test_pipeline_left_unexecuted_is_discarded(client, server):
+    with client.pipeline() as p:
+        p.set("a", "1")
+    assert server.commands == []
+
+
+# --- connection --------------------------------------------------------------------------------------
+
+
+def test_reconnects_when_the_server_closed_an_idle_connection(client, server):
+    client.set("a", "1")
+    server.drop_connections()
+    time.sleep(0.2)  # let the FIN reach the client
+    assert client.get("a") == 1
+    assert server.connections == 2
+
+
+def test_no_reconnect_when_disabled(server):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", zestdb.InsecureConnectionWarning)
+        c = zestdb.connect(
+            "127.0.0.1",
+            port=server.port,
+            username=USER,
+            password=PASSWORD,
+            retry_on_disconnect=False,
+        )
+    server.drop_connections()
+    time.sleep(0.2)
+    with pytest.raises(zestdb.ConnectionError):
+        c.get("a")
+    c.close()
+
+
+def test_close_is_idempotent(client):
+    client.close()
+    client.close()
+    assert client.closed
+    with pytest.raises(zestdb.ConnectionError):
+        client.get("a")
+
+
+# --- typing ------------------------------------------------------------------------------------------
+
+
+def _signatures(tree: ast.Module, class_name: str) -> dict[str, str]:
+    """Each public method of a class, as its parameter list without annotations."""
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name)
+    out = {}
+    for fn in cls.body:
+        if isinstance(fn, ast.FunctionDef) and not fn.name.startswith("_"):
+            args = fn.args
+            names = [a.arg for a in args.args + args.kwonlyargs]
+            vararg = args.vararg.arg if args.vararg else None
+            out[fn.name] = f"{names} *{vararg} defaults={len(args.defaults)}+{len(args.kw_defaults)}"
+    return out
+
+
+def test_pipeline_typing_stubs_match_the_commands():
+    # The pipeline's type-checking stubs repeat the command signatures: they must not drift apart
+    tree = ast.parse(Path(zestdb._client.__file__).read_text(encoding="utf-8"))
+    stubs = next(n for n in tree.body if isinstance(n, ast.If))  # the `if TYPE_CHECKING:` block
+    stub_tree = ast.Module(body=stubs.body, type_ignores=[])
+    assert _signatures(stub_tree, "_QueuedCommands") == _signatures(tree, "_Commands")
+    assert _signatures(stub_tree, "_QueuedAdminCommands") == _signatures(tree, "_AdminCommands")
