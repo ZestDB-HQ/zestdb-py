@@ -3,6 +3,8 @@ name = "zestdb-py"
 version = "0.3.0"
 description = "Official Python client for ZestDB, a disk-persistent key-value database written in C++"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Adam Benahmed", email = "adam.benahmeed@gmail.com" }
 ]

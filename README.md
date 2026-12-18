@@ -93,4 +93,4 @@ Publishing uses PyPI [Trusted Publishing](https://docs.pypi.org/trusted-publishe
 
 ## License
 
-See the repository's `LICENSE` file.
+[MIT](https://github.com/ZestDB-HQ/zestdb-py/blob/main/LICENSE)
