@@ -54,6 +54,8 @@ class FakeServer:
         self.store: dict[str, str] = {}
         self.connections = 0
         self.commands: list[str] = []
+        self.observers: list[socket.socket] = []
+        self.events_with_reply = b""  # sent along with the reply to `observe`
         self._clients: list[socket.socket] = []
         self._listener = socket.create_server(("127.0.0.1", 0))
         self.port = self._listener.getsockname()[1]
@@ -103,6 +105,13 @@ class FakeServer:
                     conn.sendall((reply() + "\n").encode())
                     continue
                 self.commands += commands
+                if commands[0].startswith("observe "):
+                    if " ( " in commands[0] + " ":
+                        conn.sendall((reply(107) + "\n").encode())
+                        continue
+                    self.observers.append(conn)
+                    conn.sendall((reply() + "\n").encode() + self.events_with_reply)
+                    continue
                 conn.sendall(
                     ("\r\n\r\n".join(self.handle(c) for c in commands) + "\n").encode()
                 )

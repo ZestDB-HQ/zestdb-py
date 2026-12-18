@@ -18,6 +18,7 @@ from ._protocol import (
     build_frame,
     decode_value,
     encode_value,
+    parse_event,
     parse_replies,
     quote,
     token,
@@ -27,8 +28,11 @@ from ._types import (
     DEFAULT_TIMEOUT,
     MAX_REQUEST_SIZE,
     MAX_USERNAME_LENGTH,
+    OBSERVE_TIMEOUT,
     ConfigParam,
     Duration,
+    Event,
+    EventType,
     Info,
     Match,
     ReloadResult,
@@ -811,11 +815,42 @@ class Client(_Commands):
         """
         return Pipeline(self, raise_on_error=raise_on_error)
 
+    def observe(
+        self,
+        match: Match | str,
+        pattern: str,
+        *,
+        on: EventType | str | None = None,
+        raw: bool = False,
+    ) -> "Observer":
+        """Follow the changes of the keys matching `pattern`, as they happen.
+
+        Opens a connection of its own, with this client's credentials: the client stays usable, and
+        closing it does not close the observer. Every change made after this method returns is received.
+
+        Args:
+            match: How `pattern` selects keys.
+            pattern: The pattern, without whitespace.
+            on: Receive only the writes (`"set"`) or only the deletions (`"del"`); None for both.
+            raw: Give the stored text exactly, without JSON decoding.
+
+        Raises:
+            InvalidRegexError: The server refused the regex, or does not know this `match`.
+            UnknownCommandError: The server is too old for `observe`.
+        """
+        command = f"observe{_pattern(match, pattern)}"
+        if on is not None:
+            command += f" on {EventType(on)}"
+        if self._closed:
+            raise errors.ConnectionError("the client is closed")
+        return Observer(self._dial()[0], command, raw=raw)
+
     def execute_command(self, command: str) -> Reply:
         """Send a raw command, written as the server reads it, and return its reply.
 
         A non-zero return code does not raise; a lost connection still raises ConnectionError.
-        Use it for commands this client does not cover yet.
+        Use it for commands this client does not cover yet, but never for `observe`: the connection
+        would turn into a stream of events. Use `observe()`.
         """
         return self._execute([command])[0]
 
@@ -890,7 +925,11 @@ class Client(_Commands):
                     return replies
 
     def _open(self) -> None:
-        sock = self._connect_socket()
+        self._sock, self._address = self._dial()
+
+    def _dial(self) -> tuple[socket.socket, tuple[str, int]]:
+        """Open an authenticated connection; return it with the address it reached."""
+        sock, address = self._connect_socket()
         try:
             if self._tls:
                 sock = self._ssl_context().wrap_socket(sock, server_hostname=self._host)
@@ -907,9 +946,9 @@ class Client(_Commands):
             sock.close()
             raise _error(reply, None)
         sock.settimeout(self._timeout)
-        self._sock = sock
+        return sock, address
 
-    def _connect_socket(self) -> socket.socket:
+    def _connect_socket(self) -> tuple[socket.socket, tuple[str, int]]:
         try:
             infos = socket.getaddrinfo(self._host, self._port, type=socket.SOCK_STREAM)
         except socket.gaierror as exc:
@@ -927,8 +966,7 @@ class Client(_Commands):
                 last = exc
                 continue
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            self._address = (str(addr[0]), int(addr[1]))
-            return sock
+            return sock, (str(addr[0]), int(addr[1]))
         raise _wrap_io_error(
             last or OSError("no address"),
             f"cannot connect to {self._host}:{self._port}",
@@ -970,6 +1008,89 @@ def _wrap_io_error(exc: OSError, context: str) -> errors.ConnectionError:
     if isinstance(exc, builtins.TimeoutError):
         return errors.TimeoutError(f"{context}: timed out")
     return errors.ConnectionError(f"{context}: {exc}")
+
+
+# --- observer --------------------------------------------------------------------------------------
+
+
+class Observer:
+    """The changes of some keys, on a connection of its own. Create it with `client.observe()`.
+
+    Iterating waits for the next change and gives an `Event`. Use it as a context manager to close
+    the connection on exit, and read it from one thread only.
+
+    A lost connection raises ConnectionError (TimeoutError if the server went silent) and ends the
+    observer. It never reconnects by itself, as the changes made meanwhile would be missed without
+    notice: observe again, then read the keys again. The server also closes the connection after a
+    `restore`, when the user is deleted or changes password, and when the events are read too slowly.
+    """
+
+    def __init__(self, sock: socket.socket, command: str, *, raw: bool) -> None:
+        self._sock = sock
+        self._raw = raw
+        self._buf = bytearray()  # received and not read yet
+        self._closed = False
+        try:
+            sock.sendall(build_frame([command]))
+            # The first events may come with the reply: they stay in the buffer
+            replies = parse_replies(self._read_line(), 1)
+            if replies is None:
+                raise errors.ProtocolError("incomplete reply to observe")
+            if replies[0].code != 0:
+                raise _error(replies[0], command)
+            sock.settimeout(OBSERVE_TIMEOUT)
+        except OSError as exc:
+            self.close()
+            raise _wrap_io_error(exc, "observe failed") from exc
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """Close the connection. From another thread, it ends the iteration in progress."""
+        self._closed = True
+        try:
+            self._sock.shutdown(socket.SHUT_RDWR)  # wakes a thread blocked in recv()
+        except OSError:
+            pass
+        self._sock.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def __iter__(self) -> Self:
+        return self
+
+    def __next__(self) -> Event:
+        while not self._closed:
+            try:
+                line = self._read_line()
+            # ValueError: a TLS socket closed meanwhile
+            except (OSError, ValueError) as exc:
+                if self._closed:
+                    break
+                self.close()
+                if isinstance(exc, OSError):
+                    raise _wrap_io_error(exc, "observe failed") from exc
+                raise
+            if line:  # an empty line is a heartbeat
+                return parse_event(line, raw=self._raw)
+        raise StopIteration
+
+    def _read_line(self) -> bytes:
+        searched = 0
+        while (end := self._buf.find(b"\n", searched)) == -1:
+            searched = len(self._buf)
+            chunk = self._sock.recv(1 << 16)
+            if not chunk:
+                raise errors.ConnectionError("the server closed the connection")
+            self._buf += chunk
+        line = bytes(self._buf[:end])
+        del self._buf[: end + 1]
+        return line
 
 
 # --- pipeline --------------------------------------------------------------------------------------

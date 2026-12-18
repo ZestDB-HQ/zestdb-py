@@ -1,6 +1,7 @@
 import ast
 import datetime
 import hashlib
+import threading
 import time
 import warnings
 from pathlib import Path
@@ -246,6 +247,72 @@ def test_no_reconnect_when_disabled(server):
     with pytest.raises(zestdb.ConnectionError):
         c.get("a")
     c.close()
+
+
+# --- observe -----------------------------------------------------------------------------------------
+
+SET = b'{"event":"set","key":"s:1","seq":7,"value":"{\\"n\\": 1}"}\n'
+DEL = b'{"event":"del","key":"s:1","seq":9}\n'
+
+
+def test_observe_gives_the_events(client, server):
+    server.events_with_reply = SET + b"\n" + DEL[:10]
+    with client.observe(zestdb.Match.PREFIX, "s:") as stream:
+        assert next(stream) == zestdb.Event(zestdb.EventType.SET, "s:1", {"n": 1}, 7)
+        server.observers[0].sendall(DEL[10:])
+        assert next(stream) == zestdb.Event(zestdb.EventType.DELETE, "s:1", None, 9)
+        client.set("a", "1")  # the client has its own connection
+    assert list(stream) == []
+    assert server.commands == ["observe sw s:", 'set a "1"']
+
+
+def test_observe_options(client, server):
+    server.events_with_reply = SET
+    with client.observe("eq", "s:1", on="set", raw=True) as stream:
+        assert next(stream).value == '{"n": 1}'
+    client.observe(zestdb.Match.REGEX, "a+", on=zestdb.EventType.DELETE).close()
+    assert server.commands == ["observe eq s:1 on set", "observe re a+ on del"]
+
+
+def test_observe_errors(client, server):
+    with pytest.raises(ValueError):
+        client.observe("sw", "a b")
+    with pytest.raises(ValueError):
+        client.observe("sw", "a", on="expire")
+    assert server.commands == []
+    with pytest.raises(zestdb.InvalidRegexError):
+        client.observe("re", "(")
+    server.events_with_reply = b'{"event":"?"}\n'
+    with client.observe("sw", "a") as stream, pytest.raises(zestdb.ProtocolError):
+        next(stream)
+    client.close()
+    with pytest.raises(zestdb.ConnectionError):
+        client.observe("sw", "a")
+
+
+def test_observe_raises_when_the_connection_is_lost(client, server):
+    with client.observe("sw", "s:") as stream:
+        server.drop_connections()
+        with pytest.raises(zestdb.ConnectionError):
+            next(stream)
+        assert list(stream) == []
+
+
+def test_observe_raises_when_the_server_goes_silent(client, monkeypatch):
+    monkeypatch.setattr("zestdb._client.OBSERVE_TIMEOUT", 0.1)
+    with client.observe("sw", "s:") as stream, pytest.raises(zestdb.TimeoutError):
+        next(stream)
+
+
+def test_observe_closed_from_another_thread_ends_the_iteration(client):
+    stream = client.observe("sw", "s:")
+    timer = threading.Timer(0.2, stream.close)
+    timer.start()
+    start = time.monotonic()
+    assert list(stream) == []
+    assert time.monotonic() - start < 3
+    timer.join()
+
 
 
 def test_close_is_idempotent(client):

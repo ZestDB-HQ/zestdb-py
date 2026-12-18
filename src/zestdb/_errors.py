@@ -121,7 +121,7 @@ class MissingArgumentsError(RequestError):
 
 
 class InvalidModeError(RequestError):
-    """106: the `delby` mode is not `re`, `sw`, `ct` or `ew`."""
+    """106: the `delby` mode is not one of `Match`, or what `observe` should report is not `set` or `del`."""
 
 
 class InvalidRegexError(RequestError):

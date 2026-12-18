@@ -11,6 +11,8 @@ DEFAULT_PORT: Final = 7321
 DEFAULT_TIMEOUT: Final = 5.0
 #: The server's internal key size limit, in UTF-8 bytes; the configured `MaxKeySize` may be lower.
 MAX_KEY_SIZE: Final = 256
+#: Seconds without anything from the server, which sends a heartbeat every second, before `observe()` gives up.
+OBSERVE_TIMEOUT: Final = 5.0
 #: Longest user name the server accepts.
 MAX_USERNAME_LENGTH: Final = 64
 #: Largest request payload after authentication, in bytes.
@@ -35,8 +37,10 @@ Timestamp: TypeAlias = int | datetime.datetime
 
 
 class Match(enum.StrEnum):
-    """How a pattern selects keys in `count`, `keys`, `get_by`, `set_by` and `delete_by`."""
+    """How a pattern selects keys in `count`, `keys`, `get_by`, `set_by`, `delete_by` and `observe`."""
 
+    EXACT = "eq"
+    """The key equals the pattern."""
     PREFIX = "sw"
     """The key starts with the pattern."""
     SUFFIX = "ew"
@@ -45,6 +49,15 @@ class Match(enum.StrEnum):
     """The key contains the pattern."""
     REGEX = "re"
     """The whole key matches an ECMAScript regex, without back-references."""
+
+
+class EventType(enum.StrEnum):
+    """What happened to a key, in an `Event`."""
+
+    SET = "set"
+    """A value was written, by any command: `set`, `setnx`, `cas`, `incr`, `set_by`, a script..."""
+    DELETE = "del"
+    """The key was deleted, by `delete` or `delete_by`. A key that expires gives no event."""
 
 
 class Role(enum.StrEnum):
@@ -163,6 +176,24 @@ class Reply:
     def ok(self) -> bool:
         """True if the command succeeded (code 0)."""
         return self.code == 0
+
+
+@dataclass(frozen=True)
+class Event:
+    """A change of a key, received from `Client.observe()`.
+
+    Attributes:
+        type: Whether a value was written or the key deleted.
+        key: The key.
+        value: The new value, decoded like `get()`; None for a deletion. A stored `null` also gives
+            None: check `type`.
+        seq: The sequence number of the write. It grows with gaps, and starts over when the server restarts.
+    """
+
+    type: EventType
+    key: str
+    value: Value
+    seq: int
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,15 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from ._client import Admin, Client, Pipeline, PipelineAdmin, connect, replication_lag
+from ._client import (
+    Admin,
+    Client,
+    Observer,
+    Pipeline,
+    PipelineAdmin,
+    connect,
+    replication_lag,
+)
 from ._errors import (
     AccessError,
     ArchiveFailedError,
@@ -84,11 +92,14 @@ from ._types import (
     MAX_REQUEST_SIZE,
     MAX_SCRIPT_NESTING,
     MAX_USERNAME_LENGTH,
+    OBSERVE_TIMEOUT,
     TTL_MISSING,
     TTL_PERSISTENT,
     Archive,
     ConfigParam,
     Duration,
+    Event,
+    EventType,
     Info,
     Key,
     Match,
@@ -118,6 +129,7 @@ __all__ = [
     "MAX_REQUEST_SIZE",
     "MAX_SCRIPT_NESTING",
     "MAX_USERNAME_LENGTH",
+    "OBSERVE_TIMEOUT",
     "TTL_MISSING",
     "TTL_PERSISTENT",
     "AccessError",
@@ -133,6 +145,8 @@ __all__ = [
     "DataError",
     "Duration",
     "EmptyValueError",
+    "Event",
+    "EventType",
     "FunctionNotFoundError",
     "Info",
     "InsecureConnectionWarning",
@@ -163,6 +177,7 @@ __all__ = [
     "NoCommandError",
     "NotAnIntegerError",
     "NotPrimaryError",
+    "Observer",
     "PayloadTooLargeError",
     "PermissionDeniedError",
     "Pipeline",

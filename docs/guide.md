@@ -8,6 +8,7 @@ This guide walks through the `zestdb` package. Every function, class and excepti
 - [Expiration](#expiration)
 - [Atomic operations](#atomic-operations)
 - [Pattern commands](#pattern-commands)
+- [Following changes](#following-changes)
 - [Lua functions](#lua-functions)
 - [Pipelines](#pipelines)
 - [Administration](#administration)
@@ -112,6 +113,7 @@ client.cas("balance", "100", "60")  # False: the value is now "80"
 
 | Match | Selects keys that |
 | --- | --- |
+| `Match.EXACT` | equal the pattern |
 | `Match.PREFIX` | start with the pattern |
 | `Match.SUFFIX` | end with the pattern |
 | `Match.CONTAINS` | contain the pattern |
@@ -127,6 +129,45 @@ client.get_by(Match.PREFIX, "user:")              # {'user:1': {...}, 'user:2': 
 client.set_by(Match.SUFFIX, ":status", "paid")    # how many keys changed
 client.delete_by(Match.REGEX, r"^tmp:[0-9]+$")    # how many keys were deleted
 ```
+
+`Match.EXACT` needs a server that has the `eq` mode (the same versions as `observe`).
+
+## Following changes
+
+`observe()` gives each change of the matching keys as it happens. The loop waits for the next one:
+
+```python
+from zestdb import EventType, Match
+
+with client.observe(Match.PREFIX, "sensor:") as stream:
+    for event in stream:
+        if event.type is EventType.SET:
+            print(event.key, "=", event.value)    # decoded like get(); raw=True for the stored text
+        else:
+            print(event.key, "deleted")
+```
+
+`on="set"` or `on="del"` receives only one kind of event. The `read` role is enough. `expire`, `persist` and a key that expires give no event.
+
+Each observer has its own connection, so `client` stays usable inside the loop; it counts in the server's `MaxConnections`. `stream.close()`, even from another thread, ends the loop.
+
+If the connection is lost, the loop raises `ConnectionError`. The client does not reconnect by itself, because the changes made meanwhile are lost. To keep a copy up to date, start observing before reading the current state, and do both again after an error:
+
+```python
+while True:
+    try:
+        with client.observe(Match.PREFIX, "config:") as stream:
+            cache = client.get_by(Match.PREFIX, "config:")
+            for event in stream:
+                if event.type is EventType.SET:
+                    cache[event.key] = event.value
+                else:
+                    cache.pop(event.key, None)
+    except zestdb.ConnectionError:
+        time.sleep(1)
+```
+
+The server closes the connection when it stops, after a `restore`, when the user is deleted or changes password, and when more than 16 MiB of events wait to be read: keep the loop fast.
 
 ## Lua functions
 

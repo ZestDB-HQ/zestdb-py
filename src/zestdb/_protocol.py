@@ -6,7 +6,7 @@ import struct
 from typing import Any
 
 from ._errors import ProtocolError
-from ._types import Reply, ReturnCode
+from ._types import Event, EventType, Reply, ReturnCode
 
 _LENGTH = struct.Struct("!I")
 _DECODER = json.JSONDecoder()
@@ -75,6 +75,20 @@ def parse_replies(data: bytes, count: int) -> list[Reply] | None:
     if text[pos:].strip(_WHITESPACE):
         raise ProtocolError("the server sent more replies than commands")
     return replies
+
+
+def parse_event(line: bytes, *, raw: bool) -> Event:
+    """Parse one line of an `observe` stream; with `raw`, the value is left as the stored text."""
+    text = line.decode("utf-8", errors="replace")
+    try:
+        obj = json.loads(text)
+        kind = EventType(obj["event"])
+        value = obj["value"] if kind is EventType.SET else None
+        if value is not None and not raw:
+            value = decode_value(value)
+        return Event(kind, obj["key"], value, obj["seq"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ProtocolError(f"unexpected event: {text[:200]!r}") from exc
 
 
 def _to_reply(obj: dict[str, Any], source: str) -> Reply:

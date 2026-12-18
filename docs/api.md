@@ -6,6 +6,7 @@ Everything below is importable from the `zestdb` package. This page is generated
 - [Client](#client)
 - [Admin](#admin)
 - [Pipeline](#pipeline)
+- [Observer](#observer)
 - [Module functions](#module-functions)
 - [Enums](#enums)
 - [Result objects](#result-objects)
@@ -106,6 +107,29 @@ Return a new Pipeline that sends its commands in one frame through this client.
 
 - `raise_on_error`: If True, `execute()` raises the first error; otherwise errors are returned in the result list.
 
+#### `client.observe()`
+
+```python
+client.observe(match: Match | str, pattern: str, *, on: EventType | str | None = None, raw: bool = False) -> Observer
+```
+
+Follow the changes of the keys matching `pattern`, as they happen.
+
+Opens a connection of its own, with this client's credentials: the client stays usable, and
+closing it does not close the observer. Every change made after this method returns is received.
+
+**Args**
+
+- `match`: How `pattern` selects keys.
+- `pattern`: The pattern, without whitespace.
+- `on`: Receive only the writes (`"set"`) or only the deletions (`"del"`); None for both.
+- `raw`: Give the stored text exactly, without JSON decoding.
+
+**Raises**
+
+- `InvalidRegexError`: The server refused the regex, or does not know this `match`.
+- `UnknownCommandError`: The server is too old for `observe`.
+
 #### `client.execute_command()`
 
 ```python
@@ -115,7 +139,8 @@ client.execute_command(command: str) -> Reply
 Send a raw command, written as the server reads it, and return its reply.
 
 A non-zero return code does not raise; a lost connection still raises ConnectionError.
-Use it for commands this client does not cover yet.
+Use it for commands this client does not cover yet, but never for `observe`: the connection
+would turn into a stream of events. Use `observe()`.
 
 #### `client.close()`
 
@@ -653,6 +678,26 @@ The admin commands of a pipeline, reached as `pipeline.admin`.
 
 Each method queues its command in the pipeline and returns the pipeline, like Pipeline's own methods.
 
+## Observer
+
+The changes of some keys, on a connection of its own. Create it with `client.observe()`.
+
+Iterating waits for the next change and gives an [`Event`](#zestdbevent). Use it as a context manager to close
+the connection on exit, and read it from one thread only.
+
+A lost connection raises ConnectionError (TimeoutError if the server went silent) and ends the
+observer. It never reconnects by itself, as the changes made meanwhile would be missed without
+notice: observe again, then read the keys again. The server also closes the connection after a
+`restore`, when the user is deleted or changes password, and when the events are read too slowly.
+
+#### `observer.close()`
+
+```python
+observer.close() -> None
+```
+
+Close the connection. From another thread, it ends the iteration in progress.
+
 ## Module functions
 
 ### `zestdb.quote()`
@@ -693,14 +738,24 @@ Every enum is a `StrEnum` (`ReturnCode` is an `IntEnum`), so an equal str or int
 
 ### `zestdb.Match`
 
-How a pattern selects keys in `count`, `keys`, `get_by`, `set_by` and `delete_by`.
+How a pattern selects keys in `count`, `keys`, `get_by`, `set_by`, `delete_by` and `observe`.
 
 | Member | Value | Meaning |
 | --- | --- | --- |
+| `EXACT` | `"eq"` | The key equals the pattern. |
 | `PREFIX` | `"sw"` | The key starts with the pattern. |
 | `SUFFIX` | `"ew"` | The key ends with the pattern. |
 | `CONTAINS` | `"ct"` | The key contains the pattern. |
 | `REGEX` | `"re"` | The whole key matches an ECMAScript regex, without back-references. |
+
+### `zestdb.EventType`
+
+What happened to a key, in an `Event`.
+
+| Member | Value | Meaning |
+| --- | --- | --- |
+| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `incr`, `set_by`, a script... |
+| `DELETE` | `"del"` | The key was deleted, by `delete` or `delete_by`. A key that expires gives no event. |
 
 ### `zestdb.Role`
 
@@ -769,6 +824,19 @@ One server reply, as returned by `Client.execute_command()`.
 *Property* → `bool`
 
 True if the command succeeded (code 0).
+
+### `zestdb.Event`
+
+Fields: `type, key, value, seq`
+
+A change of a key, received from `Client.observe()`.
+
+**Attributes**
+
+- `type`: Whether a value was written or the key deleted.
+- `key`: The key.
+- `value`: The new value, decoded like `get()`; None for a deletion. A stored `null` also gives None: check `type`.
+- `seq`: The sequence number of the write. It grows with gaps, and starts over when the server restarts.
 
 ### `zestdb.Info`
 
@@ -904,7 +972,7 @@ InsecureConnectionWarning (UserWarning)
 | 103 | `MissingValueError` | `RequestError` | The command needs a value, or `script load` needs the code. |
 | 104 | `MissingPatternError` | `RequestError` | A mode was given without a pattern. |
 | 105 | `MissingArgumentsError` | `RequestError` | Not enough arguments. |
-| 106 | `InvalidModeError` | `RequestError` | The `delby` mode is not `re`, `sw`, `ct` or `ew`. |
+| 106 | `InvalidModeError` | `RequestError` | The `delby` mode is not one of `Match`, or what `observe` should report is not `set` or `del`. |
 | 107 | `InvalidRegexError` | `RequestError` | Invalid mode, or a regex that is invalid, too complex or uses back-references. |
 | 108 | `InvalidLimitError` | `RequestError` | `lim` is not followed by a whole number. |
 | 109 | `InvalidTtlError` | `RequestError` | The TTL is not a positive integer. |
@@ -961,6 +1029,7 @@ InsecureConnectionWarning (UserWarning)
 | `zestdb.DEFAULT_PORT` | `7321` | The server's default TCP port (`DBPort`). |
 | `zestdb.DEFAULT_TIMEOUT` | `5.0` | Default timeout, in seconds, for connecting and for each reply. |
 | `zestdb.MAX_KEY_SIZE` | `256` | The server's internal key size limit, in UTF-8 bytes; the configured `MaxKeySize` may be lower. |
+| `zestdb.OBSERVE_TIMEOUT` | `5.0` | Seconds without anything from the server, which sends a heartbeat every second, before `observe()` gives up. |
 | `zestdb.MAX_USERNAME_LENGTH` | `64` | Longest user name the server accepts. |
 | `zestdb.MAX_REQUEST_SIZE` | `64 * 1024 * 1024` | Largest request payload after authentication, in bytes. |
 | `zestdb.MAX_AUTH_REQUEST_SIZE` | `1024 * 1024` | Largest request payload before authentication, in bytes. |

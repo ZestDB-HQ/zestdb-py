@@ -50,13 +50,21 @@ with zestdb.connect("localhost", username="bob", password="s3cret") as client:
         print(p.execute())  # [None, 2, 2]
 ```
 
+Follow the changes of some keys as they happen:
+
+```python
+with client.observe(Match.PREFIX, "user:") as stream:
+    for event in stream:
+        print(event.type, event.key, event.value)
+```
+
 Admin commands (users, scripts, configuration, archives) live under `client.admin`. Every non-zero return code raises a typed exception under `zestdb.ZestError`, such as `zestdb.AuthenticationError` or `zestdb.KeyExistsError`.
 
 Use `tls=True` outside a trusted network, with `cert="ca.pem"` to check the server certificate. Without TLS, or without `cert`, the client emits `zestdb.InsecureConnectionWarning`.
 
 ## Documentation
 
-- [Guide](docs/guide.md): connecting, values, expiration, pattern commands, pipelines, administration, errors.
+- [Guide](docs/guide.md): connecting, values, expiration, pattern commands, following changes, pipelines, administration, errors.
 - [API reference](docs/api.md): every function, class, enum, exception and constant of the package.
 
 ## Development
