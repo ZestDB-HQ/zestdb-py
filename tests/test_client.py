@@ -131,6 +131,34 @@ def test_atomic_commands(client):
         client.cas("balance", 80, "1")
 
 
+def test_delete_if(client):
+    client.set("lock", 'me "1"')
+    assert client.delete_if("lock", "you") is False
+    assert client.delete_if("lock", 'me "1"') is True
+    assert client.delete_if("lock", 'me "1"') is False
+    with pytest.raises(TypeError):
+        client.delete_if("lock", 1)
+
+
+def test_page_and_lock_options_build_the_right_command(client, server):
+    prefix = zestdb.Match.PREFIX
+    client.setnx("lock", "me", ttl=datetime.timedelta(seconds=1.2))
+    client.get_by(prefix, "user:", limit=2, after="user:1")
+    p = client.pipeline(raise_on_error=False)
+    p.keys(limit=2, after="b").keys(prefix, "a", after="b").execute()
+    assert server.commands == [
+        'setnx lock "me" ex 2',
+        "getby sw user: lim 2 after user:1",
+        "keys lim 2 after b",
+        "keys sw a after b",
+    ]
+    for after in ("", "a b"):
+        with pytest.raises(ValueError):
+            client.keys(after=after)
+    with pytest.raises(ValueError):
+        client.setnx("lock", "me", ttl=0)
+
+
 def test_ttl_forms_build_the_right_command(client, server):
     client.set("a", "1", ttl=datetime.timedelta(seconds=1.2))
     when = datetime.datetime(2030, 1, 1, tzinfo=datetime.UTC)

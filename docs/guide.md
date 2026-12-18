@@ -97,8 +97,7 @@ client.incr("visits")               # 1: a missing key counts as 0
 client.incr("visits", 10)           # 11
 client.decr("stock:42")
 
-if client.setnx("lock:job", "worker-1"):     # True only if the key was absent
-    ...
+client.setnx("user:1", "Bob")       # True only if the key was absent
 
 client.set("balance", "100")
 client.cas("balance", "100", "80")  # True: replaced
@@ -106,6 +105,23 @@ client.cas("balance", "100", "60")  # False: the value is now "80"
 ```
 
 `cas` compares the stored text byte for byte, so `expected` must be a `str`. `incr` and `decr` keep the key's TTL.
+
+### Locks
+
+`setnx` with a `ttl` and `delete_if` make a lock shared by several clients:
+
+```python
+import uuid
+
+me = f"worker:{uuid.uuid4()}"                       # a value no other holder uses
+if client.setnx("lock:report", me, ttl=30):
+    try:
+        ...                                         # must take less than 30 s
+    finally:
+        client.delete_if("lock:report", me)         # only if the lock is still ours
+```
+
+The lock expires on its own if its holder crashes. Past the TTL another client can take it, and `delete_if` then returns `False` and leaves it. Both need a ZestDB server that has the `delif` command.
 
 ## Pattern commands
 
@@ -131,6 +147,20 @@ client.delete_by(Match.REGEX, r"^tmp:[0-9]+$")    # how many keys were deleted
 ```
 
 `Match.EXACT` needs a server that has the `eq` mode (the same versions as `observe`).
+
+### Reading page by page
+
+`keys` and `get_by` return the smallest keys first when they have a `limit`. Give the last key of a page as `after` to get the next one, until a page is empty:
+
+```python
+after = None
+while page := client.get_by(Match.PREFIX, "user:", limit=1000, after=after):
+    for key, value in page.items():
+        ...
+    after = next(reversed(page))
+```
+
+A key present from the first page to the last is returned exactly once. Each page scans all the keys in the server's memory, so prefer large pages. `after` needs a ZestDB server that has the `delif` command: an older one ignores it in `get_by` and would answer the first page forever.
 
 ## Following changes
 
@@ -243,7 +273,7 @@ except zestdb.ZestError as e:
 | `ServerError` | 5xx | `WriteFailedError`, `ArchiveFailedError` |
 | `ScriptingError` | 6xx | `ScriptError`, `FunctionNotFoundError` |
 
-The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get` and `False` for `delete`, `expire`, `expireat` and `persist`; a refused `setnx` or `cas` gives `False`.
+The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get` and `False` for `delete`, `delete_if`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if` gives `False`.
 
 Network failures raise `zestdb.ConnectionError`, with the subclasses `zestdb.TLSError` and `zestdb.TimeoutError`. They also inherit from Python's built-in `ConnectionError` and `TimeoutError`. `e.retryable` is `True` for these and for `RateLimitedError`.
 

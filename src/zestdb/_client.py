@@ -112,6 +112,18 @@ def _limit(limit: int | None) -> str:
     return "" if limit is None else f" lim {_positive_int(limit, 'limit')}"
 
 
+def _after(key: str | None) -> str:
+    return "" if key is None else f" after {_word(key, 'after')}"
+
+
+def _expected(value: Any) -> str:
+    if not isinstance(value, str):
+        raise TypeError(
+            "expected must be a str: the server compares the stored text byte for byte"
+        )
+    return quote(value)
+
+
 # --- reply conversions -----------------------------------------------------------------------------
 
 
@@ -240,6 +252,7 @@ class _Commands:
         pattern: str | None = None,
         *,
         limit: int | None = None,
+        after: str | None = None,
     ) -> list[str]:
         """Return the live keys, sorted, or the keys matching `pattern`. Values are not read.
 
@@ -247,22 +260,32 @@ class _Commands:
             match: How `pattern` selects keys. Give both `match` and `pattern`, or neither.
             pattern: The pattern, without whitespace.
             limit: Return only the `limit` smallest keys.
+            after: Return only the keys that sort after this one: the last key of the previous page.
         """
         return self._run(
-            f"keys{_pattern(match, pattern, optional=True)}{_limit(limit)}", _list
+            f"keys{_pattern(match, pattern, optional=True)}{_limit(limit)}{_after(after)}",
+            _list,
         )
 
     def get_by(
-        self, match: Match | str, pattern: str, *, limit: int | None = None
+        self,
+        match: Match | str,
+        pattern: str,
+        *,
+        limit: int | None = None,
+        after: str | None = None,
     ) -> dict[str, Value]:
         """Return the entries whose key matches `pattern`, values decoded like `get()`.
 
         Args:
             match: How `pattern` selects keys.
             pattern: The pattern, without whitespace.
-            limit: Return at most `limit` entries, counted across all shards.
+            limit: Return only the entries of the `limit` smallest keys, sorted.
+            after: Return only the keys that sort after this one: the last key of the previous page.
         """
-        return self._run(f"getby{_pattern(match, pattern)}{_limit(limit)}", _entries)
+        return self._run(
+            f"getby{_pattern(match, pattern)}{_limit(limit)}{_after(after)}", _entries
+        )
 
     def info(self) -> Info:
         """Return the database summary. Allowed to the read role."""
@@ -306,14 +329,22 @@ class _Commands:
             return self._run(f"setexat {key} {_millis(expire_at)} {data}", _none)
         return self._run(f"set {key} {data}", _none)
 
-    def setnx(self, key: str, value: Value) -> bool:
+    def setnx(self, key: str, value: Value, *, ttl: Duration | None = None) -> bool:
         """Store `value` under `key` only if the key does not exist; an expired key counts as absent.
+
+        Args:
+            key: The key.
+            value: The value, converted like in `set()`.
+            ttl: Expire the key after this duration, set along with the value.
 
         Returns:
             True if the key was created, False if it already existed.
         """
+        ex = "" if ttl is None else f" ex {_seconds(ttl)}"
         return self._run(
-            f"setnx {_word(key, 'key')} {quote(encode_value(value))}", _found, (207,)
+            f"setnx {_word(key, 'key')} {quote(encode_value(value))}{ex}",
+            _found,
+            (207,),
         )
 
     def cas(self, key: str, expected: str, new: Value) -> bool:
@@ -332,12 +363,8 @@ class _Commands:
         Raises:
             TypeError: `expected` is not a str.
         """
-        if not isinstance(expected, str):
-            raise TypeError(
-                "expected must be a str: the server compares the stored text byte for byte"
-            )
         command = (
-            f"cas {_word(key, 'key')} {quote(expected)} {quote(encode_value(new))}"
+            f"cas {_word(key, 'key')} {_expected(expected)} {quote(encode_value(new))}"
         )
         return self._run(command, _found, (208,))
 
@@ -372,6 +399,23 @@ class _Commands:
     def delete(self, key: str) -> bool:
         """Delete `key`. Return True if it existed."""
         return self._run(f"del {_word(key, 'key')}", _found, (200,))
+
+    def delete_if(self, key: str, expected: str) -> bool:
+        """Delete `key` only if its value currently equals `expected`.
+
+        Args:
+            key: The key.
+            expected: The stored text, compared byte for byte.
+
+        Returns:
+            True if the key was deleted, False if its value differed or it did not exist.
+
+        Raises:
+            TypeError: `expected` is not a str.
+        """
+        return self._run(
+            f"delif {_word(key, 'key')} {_expected(expected)}", _found, (200, 208)
+        )
 
     def expire(self, key: str, seconds: Duration) -> bool:
         """Make `key` expire after `seconds`. Return False if the key does not exist."""
@@ -673,19 +717,27 @@ if TYPE_CHECKING:
         def ttl(self, key: str) -> Self: ...
         def count(self, match: Match | str | None = None, pattern: str | None = None) -> Self: ...
         def keys(
-            self, match: Match | str | None = None, pattern: str | None = None, *, limit: int | None = None
+            self,
+            match: Match | str | None = None,
+            pattern: str | None = None,
+            *,
+            limit: int | None = None,
+            after: str | None = None,
         ) -> Self: ...
-        def get_by(self, match: Match | str, pattern: str, *, limit: int | None = None) -> Self: ...
+        def get_by(
+            self, match: Match | str, pattern: str, *, limit: int | None = None, after: str | None = None
+        ) -> Self: ...
         def info(self) -> Self: ...
         def help(self) -> Self: ...
         def set(
             self, key: str, value: Value, *, ttl: Duration | None = None, expire_at: Timestamp | None = None
         ) -> Self: ...
-        def setnx(self, key: str, value: Value) -> Self: ...
+        def setnx(self, key: str, value: Value, *, ttl: Duration | None = None) -> Self: ...
         def cas(self, key: str, expected: str, new: Value) -> Self: ...
         def incr(self, key: str, amount: int = 1) -> Self: ...
         def decr(self, key: str, amount: int = 1) -> Self: ...
         def delete(self, key: str) -> Self: ...
+        def delete_if(self, key: str, expected: str) -> Self: ...
         def expire(self, key: str, seconds: Duration) -> Self: ...
         def expireat(self, key: str, when: Timestamp) -> Self: ...
         def persist(self, key: str) -> Self: ...

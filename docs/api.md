@@ -203,7 +203,7 @@ Return the number of live keys, or of the keys matching `pattern`. Values are no
 #### `client.keys()`
 
 ```python
-client.keys(match: Match | str | None = None, pattern: str | None = None, *, limit: int | None = None) -> list[str]
+client.keys(match: Match | str | None = None, pattern: str | None = None, *, limit: int | None = None, after: str | None = None) -> list[str]
 ```
 
 Return the live keys, sorted, or the keys matching `pattern`. Values are not read.
@@ -213,11 +213,12 @@ Return the live keys, sorted, or the keys matching `pattern`. Values are not rea
 - `match`: How `pattern` selects keys. Give both `match` and `pattern`, or neither.
 - `pattern`: The pattern, without whitespace.
 - `limit`: Return only the `limit` smallest keys.
+- `after`: Return only the keys that sort after this one: the last key of the previous page.
 
 #### `client.get_by()`
 
 ```python
-client.get_by(match: Match | str, pattern: str, *, limit: int | None = None) -> dict[str, Value]
+client.get_by(match: Match | str, pattern: str, *, limit: int | None = None, after: str | None = None) -> dict[str, Value]
 ```
 
 Return the entries whose key matches `pattern`, values decoded like `get()`.
@@ -226,7 +227,8 @@ Return the entries whose key matches `pattern`, values decoded like `get()`.
 
 - `match`: How `pattern` selects keys.
 - `pattern`: The pattern, without whitespace.
-- `limit`: Return at most `limit` entries, counted across all shards.
+- `limit`: Return only the entries of the `limit` smallest keys, sorted.
+- `after`: Return only the keys that sort after this one: the last key of the previous page.
 
 #### `client.info()`
 
@@ -269,10 +271,16 @@ A str is stored as is; any other value as JSON.
 #### `client.setnx()`
 
 ```python
-client.setnx(key: str, value: Value) -> bool
+client.setnx(key: str, value: Value, *, ttl: Duration | None = None) -> bool
 ```
 
 Store `value` under `key` only if the key does not exist; an expired key counts as absent.
+
+**Args**
+
+- `key`: The key.
+- `value`: The value, converted like in `set()`.
+- `ttl`: Expire the key after this duration, set along with the value.
 
 **Returns**
 
@@ -339,6 +347,27 @@ client.delete(key: str) -> bool
 ```
 
 Delete `key`. Return True if it existed.
+
+#### `client.delete_if()`
+
+```python
+client.delete_if(key: str, expected: str) -> bool
+```
+
+Delete `key` only if its value currently equals `expected`.
+
+**Args**
+
+- `key`: The key.
+- `expected`: The stored text, compared byte for byte.
+
+**Returns**
+
+True if the key was deleted, False if its value differed or it did not exist.
+
+**Raises**
+
+- `TypeError`: `expected` is not a str.
 
 #### `client.expire()`
 
@@ -988,7 +1017,7 @@ InsecureConnectionWarning (UserWarning)
 | 205 | `NotAnIntegerError` | `DataError` | `incr` / `decr` on a value that is not a 64-bit integer; it is left unchanged. |
 | 206 | `IntegerOverflowError` | `DataError` | `incr` / `decr` would leave the 64-bit integer range; the value is left unchanged. |
 | 207 | `KeyExistsError` | `DataError` | `setnx` on an existing key. `setnx()` returns False instead; seen via `execute_command`. |
-| 208 | `ValueMismatchError` | `DataError` | `cas` found another value. `cas()` returns False instead; seen via `execute_command`. |
+| 208 | `ValueMismatchError` | `DataError` | `cas` or `delif` found another value. `cas()` and `delete_if()` return False instead; seen via `execute_command`. |
 | 209 | `ArchiveNotFoundError` | `DataError` | `restore`: no such archive in `ArchiveStoragePath`. |
 | 210 | `InvalidArchiveError` | `DataError` | `restore`: the archive is unreadable or unsafe; the database is left unchanged. |
 | 300 | `AuthenticationError` | `AccessError` | Wrong user or password, or the user is locked out for 60 s after 5 failures. |

@@ -188,7 +188,7 @@ class KeyExistsError(DataError):
 
 
 class ValueMismatchError(DataError):
-    """208: `cas` found another value. `cas()` returns False instead; seen via `execute_command`."""
+    """208: `cas` or `delif` found another value. `cas()` and `delete_if()` return False instead; seen via `execute_command`."""
 
 
 class ArchiveNotFoundError(DataError):

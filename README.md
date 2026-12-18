@@ -39,7 +39,7 @@ with zestdb.connect("localhost", username="bob", password="s3cret") as client:
     print(client.get("absent", default="?"))  # '?'
 
     client.incr("visits")
-    if not client.setnx("lock:job", "me"):
+    if not client.setnx("lock:job", "me", ttl=30):
         print("already taken")
 
     users = client.get_by(Match.PREFIX, "user:", limit=100)
