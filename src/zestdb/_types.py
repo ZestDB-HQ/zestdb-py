@@ -55,9 +55,9 @@ class EventType(enum.StrEnum):
     """What happened to a key, in an `Event`."""
 
     SET = "set"
-    """A value was written, by any command: `set`, `setnx`, `cas`, `incr`, `set_by`, a script..."""
+    """A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `incr`, `set_by`, a script..."""
     DELETE = "del"
-    """The key was deleted, by `delete`, `delete_if` or `delete_by`. A key that expires gives no event."""
+    """The key was deleted, by `delete`, `delete_if`, `getdel` or `delete_by`. A key that expires gives no event."""
 
 
 class Role(enum.StrEnum):

@@ -106,6 +106,20 @@ client.cas("balance", "100", "60")  # False: the value is now "80"
 
 `cas` compares the stored text byte for byte, so `expected` must be a `str`. `incr` and `decr` keep the key's TTL.
 
+### One-time tokens and simple queues
+
+`getdel` reads and deletes a key at once, so only one client gets the value. `getset` stores a value and returns the one it replaced:
+
+```python
+client.set("token:8f3a", "user:42", ttl=600)
+client.getdel("token:8f3a")         # 'user:42', for the first client only
+client.getdel("token:8f3a")         # None
+
+client.getset("config", "v2")       # the previous value, None if there was none
+```
+
+A value is gone once `getdel` has returned it: if the client crashes before using it, or the connection drops before the reply arrives, it is lost. Both need a ZestDB server that has the `getdel` command.
+
 ### Locks
 
 `setnx` with a `ttl` and `delete_if` make a lock shared by several clients:
@@ -273,7 +287,7 @@ except zestdb.ZestError as e:
 | `ServerError` | 5xx | `WriteFailedError`, `ArchiveFailedError` |
 | `ScriptingError` | 6xx | `ScriptError`, `FunctionNotFoundError` |
 
-The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get` and `False` for `delete`, `delete_if`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if` gives `False`.
+The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get`, `getdel` and `getset`, and `False` for `delete`, `delete_if`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if` gives `False`.
 
 Network failures raise `zestdb.ConnectionError`, with the subclasses `zestdb.TLSError` and `zestdb.TimeoutError`. They also inherit from Python's built-in `ConnectionError` and `TimeoutError`. `e.retryable` is `True` for these and for `RateLimitedError`.
 

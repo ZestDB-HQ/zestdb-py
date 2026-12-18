@@ -369,6 +369,39 @@ True if the key was deleted, False if its value differed or it did not exist.
 
 - `TypeError`: `expected` is not a str.
 
+#### `client.getdel()`
+
+```python
+client.getdel(key: str, default: Value = None, *, raw: bool = False) -> Value
+```
+
+Delete `key` and return the value it had: only one client gets it.
+
+**Args**
+
+- `key`: The key.
+- `default`: Returned when the key does not exist or has expired. A stored `null` also gives None.
+- `raw`: Return the stored text exactly, without JSON decoding.
+
+#### `client.getset()`
+
+```python
+client.getset(key: str, value: Value, default: Value = None, *, raw: bool = False) -> Value
+```
+
+Store `value` under `key` like `set()`, removing any TTL, and return the value it replaced.
+
+**Args**
+
+- `key`: The key.
+- `value`: The new value, converted like in `set()`.
+- `default`: Returned when the key did not exist. A stored `null` also gives None.
+- `raw`: Return the replaced text exactly, without JSON decoding.
+
+**Raises**
+
+- `EmptyValueError`: `value` is the empty string.
+
 #### `client.expire()`
 
 ```python
@@ -783,8 +816,8 @@ What happened to a key, in an `Event`.
 
 | Member | Value | Meaning |
 | --- | --- | --- |
-| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `incr`, `set_by`, a script... |
-| `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if` or `delete_by`. A key that expires gives no event. |
+| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `incr`, `set_by`, a script... |
+| `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if`, `getdel` or `delete_by`. A key that expires gives no event. |
 
 ### `zestdb.Role`
 

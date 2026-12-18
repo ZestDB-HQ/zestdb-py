@@ -140,6 +140,19 @@ def test_delete_if(client):
         client.delete_if("lock", 1)
 
 
+def test_getdel_and_getset(client):
+    assert client.getset("k", {"a": 1}) is None
+    assert client.getset("k", {"a": 2}, "?") == {"a": 1}
+    assert client.getset("k", 3, raw=True) == '{"a":2}'
+    assert client.getdel("k") == 3
+    assert client.getdel("k") is None
+    assert client.getdel("k", "?") == "?"
+    assert client.getset("k", "v", "?") == "?"
+    assert client.pipeline().getset("k", "7").getdel("k", raw=True).getdel(
+        "k"
+    ).execute() == ["v", "7", None]
+
+
 def test_page_and_lock_options_build_the_right_command(client, server):
     prefix = zestdb.Match.PREFIX
     client.setnx("lock", "me", ttl=datetime.timedelta(seconds=1.2))

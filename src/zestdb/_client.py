@@ -417,6 +417,46 @@ class _Commands:
             f"delif {_word(key, 'key')} {_expected(expected)}", _found, (200, 208)
         )
 
+    def getdel(self, key: str, default: Value = None, *, raw: bool = False) -> Value:
+        """Delete `key` and return the value it had: only one client gets it.
+
+        Args:
+            key: The key.
+            default: Returned when the key does not exist or has expired. A stored `null` also gives None.
+            raw: Return the stored text exactly, without JSON decoding.
+        """
+
+        def convert(r: Reply) -> Value:
+            if r.code == 200:
+                return default
+            return r.raw_response if raw else _value(r)
+
+        return self._run(f"getdel {_word(key, 'key')}", convert, (200,))
+
+    def getset(
+        self, key: str, value: Value, default: Value = None, *, raw: bool = False
+    ) -> Value:
+        """Store `value` under `key` like `set()`, removing any TTL, and return the value it replaced.
+
+        Args:
+            key: The key.
+            value: The new value, converted like in `set()`.
+            default: Returned when the key did not exist. A stored `null` also gives None.
+            raw: Return the replaced text exactly, without JSON decoding.
+
+        Raises:
+            EmptyValueError: `value` is the empty string.
+        """
+
+        def convert(r: Reply) -> Value:
+            if not r.raw_response:  # the server never stores an empty value
+                return default
+            return r.raw_response if raw else _value(r)
+
+        return self._run(
+            f"getset {_word(key, 'key')} {quote(encode_value(value))}", convert
+        )
+
     def expire(self, key: str, seconds: Duration) -> bool:
         """Make `key` expire after `seconds`. Return False if the key does not exist."""
         return self._run(
@@ -738,6 +778,8 @@ if TYPE_CHECKING:
         def decr(self, key: str, amount: int = 1) -> Self: ...
         def delete(self, key: str) -> Self: ...
         def delete_if(self, key: str, expected: str) -> Self: ...
+        def getdel(self, key: str, default: Value = None, *, raw: bool = False) -> Self: ...
+        def getset(self, key: str, value: Value, default: Value = None, *, raw: bool = False) -> Self: ...
         def expire(self, key: str, seconds: Duration) -> Self: ...
         def expireat(self, key: str, when: Timestamp) -> Self: ...
         def persist(self, key: str) -> Self: ...
