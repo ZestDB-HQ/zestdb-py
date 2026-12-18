@@ -140,6 +140,22 @@ def test_delete_if(client):
         client.delete_if("lock", 1)
 
 
+def test_check(client, server):
+    assert client.check("k", None) is True
+    assert client.check("k", "v") is False
+    client.set("k", "absent")
+    assert client.check("k", "absent") is True
+    assert client.check("k", "v") is False
+    assert client.check("k", None) is False
+    assert server.commands[0] == "check k absent"
+    assert client.pipeline().check("k", "absent").check("k", None).execute() == [
+        True,
+        False,
+    ]
+    with pytest.raises(TypeError):
+        client.check("k", 1)
+
+
 def test_getdel_and_getset(client):
     assert client.getset("k", {"a": 1}) is None
     assert client.getset("k", {"a": 2}, "?") == {"a": 1}

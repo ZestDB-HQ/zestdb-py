@@ -106,6 +106,17 @@ client.cas("balance", "100", "60")  # False: the value is now "80"
 
 `cas` compares the stored text byte for byte, so `expected` must be a `str`. `incr` and `decr` keep the key's TTL.
 
+### Checking a value
+
+`check` compares a value without returning it:
+
+```python
+client.check("balance", "80")   # True if the stored text is exactly "80"
+client.check("balance", None)   # True if the key does not exist
+```
+
+It only tells what was true when it ran: another client can change the key right after. To write only if a value has not changed, use `cas`, which compares and writes at once. `check` needs a ZestDB server that has the `check` command.
+
 ### One-time tokens and simple queues
 
 `getdel` reads and deletes a key at once, so only one client gets the value. `getset` stores a value and returns the one it replaced:
@@ -287,7 +298,7 @@ except zestdb.ZestError as e:
 | `ServerError` | 5xx | `WriteFailedError`, `ArchiveFailedError` |
 | `ScriptingError` | 6xx | `ScriptError`, `FunctionNotFoundError` |
 
-The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get`, `getdel` and `getset`, and `False` for `delete`, `delete_if`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if` gives `False`.
+The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get`, `getdel` and `getset`, and `False` for `delete`, `delete_if`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if`, or a `check` that does not match, gives `False`.
 
 Network failures raise `zestdb.ConnectionError`, with the subclasses `zestdb.TLSError` and `zestdb.TimeoutError`. They also inherit from Python's built-in `ConnectionError` and `TimeoutError`. `e.retryable` is `True` for these and for `RateLimitedError`.
 

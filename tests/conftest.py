@@ -155,6 +155,12 @@ class FakeServer:
             return (
                 reply(rows=1) if self.store.pop(key, None) is not None else reply(200)
             )
+        if name == "check":
+            if rest == f"{key} absent":
+                return reply(207 if key in self.store else 0)
+            if key not in self.store:
+                return reply(200)
+            return reply(0 if self.store[key] == values[0] else 208)
         if name == "getdel":
             return reply(0, self.store.pop(key), 1) if key in self.store else reply(200)
         if name == "getset":

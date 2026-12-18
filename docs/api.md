@@ -177,6 +177,23 @@ client.exists(key: str) -> bool
 
 Return True if `key` exists and has not expired.
 
+#### `client.check()`
+
+```python
+client.check(key: str, expected: str | None) -> bool
+```
+
+Return True if the value of `key` equals `expected`. Changes nothing.
+
+**Args**
+
+- `key`: The key.
+- `expected`: The stored text, compared byte for byte, or None to check that the key does not exist.
+
+**Raises**
+
+- `TypeError`: `expected` is neither a str nor None.
+
 #### `client.ttl()`
 
 ```python
@@ -1049,8 +1066,8 @@ InsecureConnectionWarning (UserWarning)
 | 204 | `JsonOnlyError` | `DataError` | `jsonOnly` is enabled and the value is not valid JSON. |
 | 205 | `NotAnIntegerError` | `DataError` | `incr` / `decr` on a value that is not a 64-bit integer; it is left unchanged. |
 | 206 | `IntegerOverflowError` | `DataError` | `incr` / `decr` would leave the 64-bit integer range; the value is left unchanged. |
-| 207 | `KeyExistsError` | `DataError` | `setnx` on an existing key. `setnx()` returns False instead; seen via `execute_command`. |
-| 208 | `ValueMismatchError` | `DataError` | `cas` or `delif` found another value. `cas()` and `delete_if()` return False instead; seen via `execute_command`. |
+| 207 | `KeyExistsError` | `DataError` | `setnx` or `check` on an existing key. `setnx()` and `check()` return False instead; seen via `execute_command`. |
+| 208 | `ValueMismatchError` | `DataError` | `cas`, `delif` or `check` found another value. `cas()`, `delete_if()` and `check()` return False instead; seen via `execute_command`. |
 | 209 | `ArchiveNotFoundError` | `DataError` | `restore`: no such archive in `ArchiveStoragePath`. |
 | 210 | `InvalidArchiveError` | `DataError` | `restore`: the archive is unreadable or unsafe; the database is left unchanged. |
 | 300 | `AuthenticationError` | `AccessError` | Wrong user or password, or the user is locked out for 60 s after 5 failures. |

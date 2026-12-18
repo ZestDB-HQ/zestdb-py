@@ -184,11 +184,11 @@ class IntegerOverflowError(DataError):
 
 
 class KeyExistsError(DataError):
-    """207: `setnx` on an existing key. `setnx()` returns False instead; seen via `execute_command`."""
+    """207: `setnx` or `check` on an existing key. `setnx()` and `check()` return False instead; seen via `execute_command`."""
 
 
 class ValueMismatchError(DataError):
-    """208: `cas` or `delif` found another value. `cas()` and `delete_if()` return False instead; seen via `execute_command`."""
+    """208: `cas`, `delif` or `check` found another value. `cas()`, `delete_if()` and `check()` return False instead; seen via `execute_command`."""
 
 
 class ArchiveNotFoundError(DataError):

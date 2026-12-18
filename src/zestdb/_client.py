@@ -228,6 +228,19 @@ class _Commands:
             lambda r: bool(r.response is True or r.response == "true"),
         )
 
+    def check(self, key: str, expected: str | None) -> bool:
+        """Return True if the value of `key` equals `expected`. Changes nothing.
+
+        Args:
+            key: The key.
+            expected: The stored text, compared byte for byte, or None to check that the key does not exist.
+
+        Raises:
+            TypeError: `expected` is neither a str nor None.
+        """
+        what = "absent" if expected is None else _expected(expected)
+        return self._run(f"check {_word(key, 'key')} {what}", _found, (200, 207, 208))
+
     def ttl(self, key: str) -> int:
         """Return the seconds left before `key` expires, rounded up.
 
@@ -754,6 +767,7 @@ if TYPE_CHECKING:
 
         def get(self, key: str, default: Value = None, *, raw: bool = False) -> Self: ...
         def exists(self, key: str) -> Self: ...
+        def check(self, key: str, expected: str | None) -> Self: ...
         def ttl(self, key: str) -> Self: ...
         def count(self, match: Match | str | None = None, pattern: str | None = None) -> Self: ...
         def keys(
