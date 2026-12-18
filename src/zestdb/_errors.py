@@ -18,6 +18,7 @@ class ZestError(Exception):
         affected_rows: The `affectedRows` field of the server reply.
         command: The command that failed, or None.
         results: Set by `Pipeline.execute()`: one result or exception per queued command.
+            None for a transaction that was not applied.
     """
 
     def __init__(
@@ -199,6 +200,15 @@ class InvalidArchiveError(DataError):
     """210: `restore`: the archive is unreadable or unsafe; the database is left unchanged."""
 
 
+class TransactionConflictError(DataError):
+    """211: a `check` of a transaction failed, and nothing was applied. Read the values again and retry."""
+
+    @property
+    def index(self) -> int:
+        """The position of the failed `check` in the transaction, from 0."""
+        return int(self.response["index"])
+
+
 class AuthenticationError(AccessError):
     """300: wrong user or password, or the user is locked out for 60 s after 5 failures."""
 
@@ -337,6 +347,7 @@ _BY_CODE: dict[int, type[ZestError]] = {
     208: ValueMismatchError,
     209: ArchiveNotFoundError,
     210: InvalidArchiveError,
+    211: TransactionConflictError,
     300: AuthenticationError,
     301: PermissionDeniedError,
     302: SessionRevokedError,

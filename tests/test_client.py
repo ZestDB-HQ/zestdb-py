@@ -240,6 +240,59 @@ def test_execute_command_never_raises_on_a_code(client):
     assert r.code == zestdb.ReturnCode.KEY_NOT_FOUND and not r.ok
 
 
+# --- transaction -------------------------------------------------------------------------------------
+
+
+def test_transaction_is_applied_together(client, server):
+    client.set("alice", "100")
+    client.set("job", '{"id":  1}')
+    with client.transaction() as t:
+        t.check("alice", "100").check("bob", None)
+        t.set("alice", 80).set("bob", {"a": 1}, ttl=60).getset("alice", "70")
+        t.getdel("job", raw=True).getdel("job", "?").delete("nothing")
+        assert len(t) == 8
+        assert t.execute() == [True, True, None, None, 80, '{"id":  1}', "?", False]
+        assert len(t) == 0 and t.execute() == []
+    assert server.commands[-1].split("\n") == [
+        "multi",
+        'check alice "100"',
+        "check bob absent",
+        'set alice "80"',
+        'setex bob 60 "{\\"a\\":1}"',
+        'getset alice "70"',
+        "getdel job",
+        "getdel job",
+        "del nothing",
+    ]
+
+
+def test_transaction_conflict(client):
+    client.set("alice", "50")
+    t = client.transaction().set("bob", "1").check("alice", "100")
+    with pytest.raises(zestdb.TransactionConflictError) as info:
+        t.execute()
+    assert info.value.code == zestdb.ReturnCode.TRANSACTION_CONFLICT
+    assert info.value.index == 1 and info.value.command == 'check alice "100"'
+    assert info.value.results is None and len(t) == 0
+    assert client.get("bob") is None
+
+
+def test_transaction_refused_by_the_server(client):
+    t = client.transaction().set("a", "1").set("b", "")
+    with pytest.raises(zestdb.EmptyValueError) as info:
+        t.execute()
+    assert info.value.command == 'set b ""'
+    assert client.get("a") is None
+
+
+def test_transaction_left_unexecuted_is_discarded(client, server):
+    with client.transaction() as t:
+        t.set("a", "1")
+    assert len(t) == 0 and server.commands == []
+    with pytest.raises(ValueError):
+        client.transaction().set("a key", "1")
+
+
 # --- pipeline ----------------------------------------------------------------------------------------
 
 

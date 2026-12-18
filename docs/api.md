@@ -6,6 +6,7 @@ Everything below is importable from the `zestdb` package. This page is generated
 - [Client](#client)
 - [Admin](#admin)
 - [Pipeline](#pipeline)
+- [Transaction](#transaction)
 - [Observer](#observer)
 - [Module functions](#module-functions)
 - [Enums](#enums)
@@ -106,6 +107,14 @@ Return a new Pipeline that sends its commands in one frame through this client.
 **Args**
 
 - `raise_on_error`: If True, `execute()` raises the first error; otherwise errors are returned in the result list.
+
+#### `client.transaction()`
+
+```python
+client.transaction() -> Transaction
+```
+
+Return a new [Transaction](#transaction), whose writes are applied together or not at all.
 
 #### `client.observe()`
 
@@ -757,6 +766,44 @@ The admin commands of a pipeline, reached as `pipeline.admin`.
 
 Each method queues its command in the pipeline and returns the pipeline, like Pipeline's own methods.
 
+## Transaction
+
+Writes applied together, or not at all. Create it with `client.transaction()`.
+
+Each method checks its arguments, queues the command and returns the transaction, so calls chain.
+Nothing is sent, and nothing is locked on the server, before `execute()`.
+Used as a context manager, a queue left unexecuted is discarded.
+
+| Method | Effect |
+| --- | --- |
+| `transaction.check(key: str, expected: str \| None)` | Apply the transaction only if the stored text of `key` equals `expected`, or, with None, if the key does not exist. |
+| `transaction.set(key, value, *, ttl=None, expire_at=None)` | Queue a [`set()`](#clientset). |
+| `transaction.getset(key, value, default=None, *, raw=False)` | Queue a [`getset()`](#clientgetset). |
+| `transaction.delete(key)` | Queue a [`delete()`](#clientdelete). A missing key does not stop the transaction. |
+| `transaction.getdel(key, default=None, *, raw=False)` | Queue a [`getdel()`](#clientgetdel). A missing key does not stop the transaction. |
+| `transaction.reset()` | Empty the queue without sending anything. |
+
+`len(transaction)` is the number of queued commands.
+
+#### `transaction.execute()`
+
+```python
+transaction.execute() -> list[Any]
+```
+
+Send the transaction and return one result per command, in order, once it is applied.
+
+Each result is converted as the matching Client method converts it. The queue is
+emptied, even when an exception is raised. If an `after` trigger of the server fails, its
+error is in the list, as an exception: the transaction stays applied.
+
+**Raises**
+
+- `TransactionConflictError`: A `check` failed, and nothing was applied: read the values again and retry. Its `index` attribute is the position of the `check`, from 0.
+- `WalWriteFailedError`: The transaction was applied but may be lost if the server crashes.
+- `ZestError`: The server refused a command, the error's `command`, and nothing was applied.
+- `ConnectionError`: The connection failed: the transaction was applied entirely, or not at all.
+
 ## Observer
 
 The changes of some keys, on a connection of its own. Create it with `client.observe()`.
@@ -1003,7 +1050,7 @@ Base class of every error raised by zestdb.
 - `response`: The `response` field of the server reply.
 - `affected_rows`: The `affectedRows` field of the server reply.
 - `command`: The command that failed, or None.
-- `results`: Set by `Pipeline.execute()`: one result or exception per queued command.
+- `results`: Set by `Pipeline.execute()`: one result or exception per queued command. None for a transaction that was not applied.
 
 #### `ZestError.retryable`
 
@@ -1070,6 +1117,7 @@ InsecureConnectionWarning (UserWarning)
 | 208 | `ValueMismatchError` | `DataError` | `cas`, `delif` or `check` found another value. `cas()`, `delete_if()` and `check()` return False instead; seen via `execute_command`. |
 | 209 | `ArchiveNotFoundError` | `DataError` | `restore`: no such archive in `ArchiveStoragePath`. |
 | 210 | `InvalidArchiveError` | `DataError` | `restore`: the archive is unreadable or unsafe; the database is left unchanged. |
+| 211 | `TransactionConflictError` | `DataError` | A `check` of a transaction failed, and nothing was applied. Read the values again and retry. |
 | 300 | `AuthenticationError` | `AccessError` | Wrong user or password, or the user is locked out for 60 s after 5 failures. |
 | 301 | `PermissionDeniedError` | `AccessError` | The user's role does not allow this command. |
 | 302 | `SessionRevokedError` | `AccessError` | The user was deleted or its password changed; the connection is closed. |

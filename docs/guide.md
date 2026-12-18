@@ -11,6 +11,7 @@ This guide walks through the `zestdb` package. Every function, class and excepti
 - [Following changes](#following-changes)
 - [Lua functions](#lua-functions)
 - [Pipelines](#pipelines)
+- [Transactions](#transactions)
 - [Administration](#administration)
 - [Errors](#errors)
 - [Connections and threads](#connections-and-threads)
@@ -115,7 +116,7 @@ client.check("balance", "80")   # True if the stored text is exactly "80"
 client.check("balance", None)   # True if the key does not exist
 ```
 
-It only tells what was true when it ran: another client can change the key right after. To write only if a value has not changed, use `cas`, which compares and writes at once. `check` needs a ZestDB server that has the `check` command.
+It only tells what was true when it ran: another client can change the key right after. To write only if a value has not changed, use `cas`, which compares and writes at once, or a [transaction](#transactions). `check` needs a ZestDB server that has the `check` command.
 
 ### One-time tokens and simple queues
 
@@ -236,7 +237,7 @@ A failing function raises `ScriptError`, `TriggerRejectedError` or `ScriptLimitE
 
 ## Pipelines
 
-A pipeline queues commands and sends them in one frame: one round trip, and one WAL write on the server. It is not a transaction: each command succeeds or fails on its own.
+A pipeline queues commands and sends them in one frame: one round trip, and one WAL write on the server. It is not a [transaction](#transactions): each command succeeds or fails on its own.
 
 ```python
 with client.pipeline() as p:
@@ -248,6 +249,30 @@ with client.pipeline() as p:
 - `execute()` returns one result per command, converted as the client would. The queue is then empty.
 - By default `execute()` raises the first error, with every result in its `.results` attribute. With `client.pipeline(raise_on_error=False)`, failed commands appear in the list as exceptions instead.
 - Leaving the `with` block without calling `execute()` discards the queue: nothing is sent.
+
+## Transactions
+
+A transaction applies several writes together, or none of them. Read the values, compute the new ones, then `check` that nobody changed them meanwhile:
+
+```python
+def transfer(client, source, target, amount):
+    while True:
+        a, b = client.get(source, raw=True), client.get(target, raw=True)
+        with client.transaction() as t:
+            t.check(source, a).check(target, b)
+            t.set(source, int(a) - amount).set(target, int(b) + amount)
+            try:
+                return t.execute()      # [True, True, None, None]
+            except zestdb.TransactionConflictError:
+                continue                # another client changed one of them: read again
+```
+
+- It accepts `check`, `set`, `getset`, `delete` and `getdel`. They run in order, and each one sees the changes of the ones before it.
+- `check` compares the stored text: read it with `raw=True`. `check(key, None)`, which is also what `get` gives for a missing key, requires that the key does not exist.
+- `execute()` returns one result per command, converted as the client would. If it raises a server error, nothing was applied, except with `WalWriteFailedError`; the error's `command` is the one that stopped the transaction.
+- Nothing is locked between your reads and `execute()`, so a client that crashes blocks nobody. If many clients change the same key, they retry often: for a counter, use `incr`.
+
+It needs a ZestDB server that has the `multi` command.
 
 ## Administration
 

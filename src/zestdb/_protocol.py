@@ -56,11 +56,22 @@ def parse_replies(data: bytes, count: int) -> list[Reply] | None:
     Replies carry no length: they are JSON objects separated by whitespace, and an embedded JSON value
     may itself hold newlines, so each object is decoded in turn rather than split on separators.
     """
-    text = data.decode("utf-8", errors="replace")
+    return _parse_replies(data.decode("utf-8", errors="replace"), count, _WHITESPACE)
+
+
+def parse_results(array: str, count: int) -> list[Reply]:
+    """Parse the JSON array of replies that a `multi` returns, keeping the text of each one."""
+    replies = _parse_replies(array[1:-1], count, _WHITESPACE + ",")
+    if replies is None:
+        raise ProtocolError(f"unexpected transaction result: {array[:200]!r}")
+    return replies
+
+
+def _parse_replies(text: str, count: int, separators: str) -> list[Reply] | None:
     replies: list[Reply] = []
     pos = 0
     while len(replies) < count:
-        while pos < len(text) and text[pos] in _WHITESPACE:
+        while pos < len(text) and text[pos] in separators:
             pos += 1
         if pos == len(text):
             return None
@@ -72,7 +83,7 @@ def parse_replies(data: bytes, count: int) -> list[Reply] | None:
             raise ProtocolError(f"unexpected reply: {text[pos:end][:200]!r}")
         replies.append(_to_reply(obj, text[pos:end]))
         pos = end
-    if text[pos:].strip(_WHITESPACE):
+    if text[pos:].strip(separators):
         raise ProtocolError("the server sent more replies than commands")
     return replies
 

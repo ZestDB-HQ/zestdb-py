@@ -1,4 +1,4 @@
-"""connect(), Client, Admin and Pipeline."""
+"""connect(), Client, Admin, Pipeline and Transaction."""
 
 import builtins
 import datetime
@@ -20,6 +20,7 @@ from ._protocol import (
     encode_value,
     parse_event,
     parse_replies,
+    parse_results,
     quote,
     token,
 )
@@ -923,6 +924,10 @@ class Client(_Commands):
         """
         return Pipeline(self, raise_on_error=raise_on_error)
 
+    def transaction(self) -> "Transaction":
+        """Return a new Transaction, whose writes are applied together or not at all."""
+        return Transaction(self)
+
     def observe(
         self,
         match: Match | str,
@@ -1271,6 +1276,114 @@ class Pipeline(_QueuedCommands):
 
     def __exit__(self, *exc: object) -> None:
         self._queue.clear()  # a queue left unexecuted is discarded, never sent
+
+
+# --- transaction -----------------------------------------------------------------------------------
+
+
+class Transaction:
+    """Writes applied together, or not at all. Create it with `client.transaction()`.
+
+    Each method checks its arguments, queues the command and returns the transaction, so calls
+    chain. Nothing is sent, and nothing is locked on the server, before `execute()`.
+    Used as a context manager, a queue left unexecuted is discarded.
+    """
+
+    def __init__(self, client: Client) -> None:
+        self._client = client
+        self._commands = Pipeline(client)
+
+    def check(self, key: str, expected: str | None) -> Self:
+        """Apply the transaction only if the value of `key` equals `expected`.
+
+        Args:
+            key: The key.
+            expected: The stored text, compared byte for byte, or None to require that the key does not exist.
+        """
+        self._commands.check(key, expected)
+        return self
+
+    def set(
+        self,
+        key: str,
+        value: Value,
+        *,
+        ttl: Duration | None = None,
+        expire_at: Timestamp | None = None,
+    ) -> Self:
+        """Queue a `set()`."""
+        self._commands.set(key, value, ttl=ttl, expire_at=expire_at)
+        return self
+
+    def getset(
+        self, key: str, value: Value, default: Value = None, *, raw: bool = False
+    ) -> Self:
+        """Queue a `getset()`."""
+        self._commands.getset(key, value, default, raw=raw)
+        return self
+
+    def delete(self, key: str) -> Self:
+        """Queue a `delete()`. A missing key does not stop the transaction."""
+        self._commands.delete(key)
+        return self
+
+    def getdel(self, key: str, default: Value = None, *, raw: bool = False) -> Self:
+        """Queue a `getdel()`. A missing key does not stop the transaction."""
+        self._commands.getdel(key, default, raw=raw)
+        return self
+
+    def execute(self) -> list[Any]:
+        """Send the transaction and return one result per command, in order, once it is applied.
+
+        Each result is converted as the matching Client method converts it. The queue is
+        emptied, even when an exception is raised. If an `after` trigger of the server fails, its
+        error is in the list, as an exception: the transaction stays applied.
+
+        Raises:
+            TransactionConflictError: A `check` failed, and nothing was applied: read the values again and retry.
+            WalWriteFailedError: The transaction was applied but may be lost if the server crashes.
+            ZestError: The server refused a command, the error's `command`, and nothing was applied.
+            ConnectionError: The connection failed: the transaction was applied entirely, or not at all.
+        """
+        queue, self._commands._queue = self._commands._queue, []
+        if not queue:
+            return []
+        reply = self._client._execute(["\n".join(["multi", *(c for c, _, _ in queue)])])[0]
+        if not isinstance(reply.response, list):
+            raise self._refusal(reply, [command for command, _, _ in queue])
+        results: list[Any] = []
+        for (command, convert, accept), result in zip(
+            queue, parse_results(reply.raw_response, len(queue)), strict=True
+        ):
+            try:
+                results.append(_finish(result, command, convert, accept))
+            except errors.ZestError as exc:
+                results.append(exc)
+        if reply.code != 0:
+            error = _error(reply, "multi")
+            error.results = results
+            raise error
+        return results
+
+    @staticmethod
+    def _refusal(reply: Reply, commands: list[str]) -> errors.ZestError:
+        where = _dict(reply)
+        error = _error(reply, commands[where["index"]] if where else "multi")
+        error.message = where.get("message", "")
+        return error
+
+    def reset(self) -> None:
+        """Empty the queue without sending anything."""
+        self._commands.reset()
+
+    def __len__(self) -> int:
+        return len(self._commands)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.reset()  # a queue left unexecuted is discarded, never sent
 
 
 # --- module functions ------------------------------------------------------------------------------

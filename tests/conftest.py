@@ -140,7 +140,27 @@ class FakeServer:
             pos += 4 + size
         return commands
 
+    def multi(self, commands: list[str]) -> str:
+        """No value of the tests that use it holds a line break."""
+        before = dict(self.store)
+        results = []
+        for index, command in enumerate(commands):
+            result = self.handle(command)
+            code = json.loads(result)["code"]
+            if code not in (0, 200) or (code and command.startswith("check ")):
+                self.store = before
+                conflict = command.startswith("check ")
+                where = json.dumps({"index": index, "code": code})
+                return reply(211 if conflict else code, where)
+            results.append(result.strip())
+        # As the server does: the embedded values keep their own spacing
+        return (
+            '{"affectedRows":0,"code":0,"response":[' + ",".join(results) + "]}"
+        )
+
     def handle(self, command: str) -> str:
+        if command.startswith("multi\n"):
+            return self.multi(command.split("\n")[1:])
         name, _, rest = command.partition(" ")
         key = rest.split(" ", 1)[0]
         values = unquote_all(rest)
