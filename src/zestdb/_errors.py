@@ -129,7 +129,7 @@ class InvalidRegexError(RequestError):
 
 
 class InvalidLimitError(RequestError):
-    """108: `lim` is not followed by a whole number."""
+    """108: `lim` is not followed by a whole number, or an option of `keys` / `getby` is unknown."""
 
 
 class InvalidTtlError(RequestError):
