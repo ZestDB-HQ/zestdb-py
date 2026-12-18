@@ -64,8 +64,8 @@ Use `tls=True` outside a trusted network, with `cert="ca.pem"` to check the serv
 
 ## Documentation
 
-- [Guide](docs/guide.md): connecting, values, expiration, pattern commands, following changes, pipelines, administration, errors.
-- [API reference](docs/api.md): every function, class, enum, exception and constant of the package.
+- [Guide](https://zestdb-hq.github.io/zestdb-py/guide/): connecting, values, expiration, pattern commands, following changes, pipelines, administration, errors.
+- [API reference](https://zestdb-hq.github.io/zestdb-py/api/): every function, class, enum, exception and constant of the package.
 
 ## Development
 
@@ -77,6 +77,15 @@ uv run pytest
 uvx ruff check
 uv build
 ```
+
+The pages of `docs/` are published on <https://zestdb-hq.github.io/zestdb-py/> from `main`. To preview them on <http://localhost:8000>:
+
+```bash
+pip install -r requirements-docs.txt
+zensical serve
+```
+
+A list needs an empty line before it, or the site shows it as plain text.
 
 ## Releasing
 
