@@ -55,9 +55,9 @@ class EventType(enum.StrEnum):
     """What happened to a key, in an `Event`."""
 
     SET = "set"
-    """A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `incr`, `set_by`, a script..."""
+    """A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `incr`, `set_by`, a transaction, a script..."""
     DELETE = "del"
-    """The key was deleted, by `delete`, `delete_if`, `getdel` or `delete_by`. A key that expires gives no event."""
+    """The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction. A key that expires gives no event."""
 
 
 class Role(enum.StrEnum):
@@ -188,7 +188,7 @@ class Event:
         key: The key.
         value: The new value, decoded like `get()`; None for a deletion. A stored `null` also gives
             None: check `type`.
-        seq: The sequence number of the write. It grows with gaps, and starts over when the server restarts.
+        seq: The sequence number of the write. It grows with gaps, the writes of one transaction share it, and it starts over when the server restarts.
     """
 
     type: EventType

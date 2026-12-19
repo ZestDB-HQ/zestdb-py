@@ -260,7 +260,7 @@ def transfer(client, source, target, amount):
         a, b = client.get(source, raw=True), client.get(target, raw=True)
         with client.transaction() as t:
             t.check(source, a).check(target, b)
-            t.set(source, int(a) - amount).set(target, int(b) + amount)
+            t.set(source, int(a or 0) - amount).set(target, int(b or 0) + amount)
             try:
                 return t.execute()      # [True, True, None, None]
             except zestdb.TransactionConflictError:
@@ -271,6 +271,7 @@ def transfer(client, source, target, amount):
 - `check` compares the stored text: read it with `raw=True`. `check(key, None)`, which is also what `get` gives for a missing key, requires that the key does not exist.
 - `execute()` returns one result per command, converted as the client would. If it raises a server error, nothing was applied, except with `WalWriteFailedError`; the error's `command` is the one that stopped the transaction.
 - Nothing is locked between your reads and `execute()`, so a client that crashes blocks nobody. If many clients change the same key, they retry often: for a counter, use `incr`.
+- A transaction counts for as many commands as it holds in the user's rate limit: one with more commands than the user's `burst` is always refused.
 
 It needs a ZestDB server that has the `multi` command.
 

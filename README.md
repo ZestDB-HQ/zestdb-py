@@ -64,7 +64,7 @@ Use `tls=True` outside a trusted network, with `cert="ca.pem"` to check the serv
 
 ## Documentation
 
-- [Guide](https://zestdb-hq.github.io/zestdb-py/guide/): connecting, values, expiration, pattern commands, following changes, pipelines, administration, errors.
+- [Guide](https://zestdb-hq.github.io/zestdb-py/guide/): connecting, values, expiration, pattern commands, following changes, pipelines, transactions, administration, errors.
 - [API reference](https://zestdb-hq.github.io/zestdb-py/api/): every function, class, enum, exception and constant of the package.
 
 ## Development

@@ -880,8 +880,8 @@ What happened to a key, in an `Event`.
 
 | Member | Value | Meaning |
 | --- | --- | --- |
-| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `incr`, `set_by`, a script... |
-| `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if`, `getdel` or `delete_by`. A key that expires gives no event. |
+| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `incr`, `set_by`, a transaction, a script... |
+| `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction. A key that expires gives no event. |
 
 ### `zestdb.Role`
 
@@ -962,7 +962,7 @@ A change of a key, received from `Client.observe()`.
 - `type`: Whether a value was written or the key deleted.
 - `key`: The key.
 - `value`: The new value, decoded like `get()`; None for a deletion. A stored `null` also gives None: check `type`.
-- `seq`: The sequence number of the write. It grows with gaps, and starts over when the server restarts.
+- `seq`: The sequence number of the write. It grows with gaps, the writes of one transaction share it, and it starts over when the server restarts.
 
 ### `zestdb.Info`
 
