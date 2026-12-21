@@ -1491,7 +1491,7 @@ def connect(
         ConnectionError: The host cannot be resolved or reached, or the connection closed.
         TimeoutError: The server did not answer in time.
         TLSError: The TLS handshake failed or the certificate was refused.
-        AuthenticationError: Wrong credentials, or the user is locked out for 60 s.
+        AuthenticationError: Wrong credentials, or the user is locked out from this address for 60 s.
         ValueError: Invalid username or port.
     """
     _username(username)

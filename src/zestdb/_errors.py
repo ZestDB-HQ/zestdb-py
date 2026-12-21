@@ -222,7 +222,7 @@ class PathNotFoundError(DataError):
 
 
 class AuthenticationError(AccessError):
-    """300: wrong user or password, or the user is locked out for 60 s after 5 failures."""
+    """300: wrong user or password, or the user is locked out for 60 s after 5 failures from this address."""
 
 
 class PermissionDeniedError(AccessError):
