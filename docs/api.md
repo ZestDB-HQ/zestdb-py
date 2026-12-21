@@ -640,6 +640,30 @@ client.admin.users() -> list[User]
 
 Return the users and their roles, sorted by name.
 
+#### `client.admin.clients()`
+
+```python
+client.admin.clients() -> list[ClientInfo]
+```
+
+Return the open connections to the server, the oldest first.
+
+#### `client.admin.clients_kill()`
+
+```python
+client.admin.clients_kill(id: int) -> bool
+```
+
+Close a connection at once, whatever it is doing. The client may connect again.
+
+**Args**
+
+- `id`: The `id` of a [`ClientInfo`](#zestdbclientinfo).
+
+**Returns**
+
+True if it was closed, False if no open connection has this id.
+
 #### `client.admin.script_load()`
 
 ```python
@@ -959,6 +983,16 @@ A user's role: what commands it may run.
 | `ADMIN` | `"admin"` | Every command, including those of `client.admin`. |
 | `REPLICA` | `"replica"` | Only the replication handshake, for a replica server. |
 
+### `zestdb.ClientKind`
+
+What a connection is used for, in `ClientInfo.kind`.
+
+| Member | Value | Meaning |
+| --- | --- | --- |
+| `CLIENT` | `"client"` | An ordinary connection. |
+| `OBSERVER` | `"observer"` | The link of an `observe`. |
+| `REPLICA` | `"replica"` | The link of a replica server. |
+
 ### `zestdb.ReplicationRole`
 
 The replication role of a server, in `Info.replication`.
@@ -1081,6 +1115,21 @@ A server user, as listed by `client.admin.users()`.
 - `name`: The user name.
 - `role`: The user's role.
 
+### `zestdb.ClientInfo`
+
+Fields: `id, user, ip, port, kind, age`
+
+An open connection to the server, as listed by `client.admin.clients()`.
+
+**Attributes**
+
+- `id`: Its number, for `client.admin.clients_kill()`; never reused while the server runs.
+- `user`: The authenticated user, or None before the login.
+- `ip`: The client's address.
+- `port`: The client's port.
+- `kind`: What the connection is used for.
+- `age`: Seconds since it was opened.
+
 ### `zestdb.ScriptList`
 
 Fields: `scripts, functions, triggers`
@@ -1199,6 +1248,7 @@ InsecureConnectionWarning (UserWarning)
 | 310 | `ReplicaNotAllowedError` | `AccessError` | `replicate`: the replica's address is not in `allowedReplicas`. |
 | 311 | `NotPrimaryError` | `AccessError` | `replicate`: this instance is itself a replica. |
 | 312 | `ReplicaReadOnlyError` | `AccessError` | A write, `call` or `restore` sent to a replica. |
+| 313 | `ClientNotFoundError` | `AccessError` | `clients kill`: no open connection has this id. `clients_kill()` returns False instead. |
 | 400 | `UnknownConfigParamError` | `ConfigError` | Unknown `scfg` parameter. |
 | 401 | `InvalidConfigValueError` | `ConfigError` | The `scfg` value is invalid or out of range. |
 | 402 | `ConfigNotReloadableError` | `ConfigError` | The setting cannot change at runtime: edit `config.yaml` and restart. |

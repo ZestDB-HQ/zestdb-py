@@ -175,6 +175,15 @@ class FakeServer:
             return (
                 reply(rows=1) if self.store.pop(key, None) is not None else reply(200)
             )
+        if command == "clients":
+            return reply(
+                0,
+                '[{"age":7,"id":3,"ip":"10.0.0.8","kind":"client","port":4242,"user":"bob"},'
+                '{"age":0,"id":9,"ip":"::1","kind":"observer","port":1,"user":null}]',
+                2,
+            )
+        if name == "clients":
+            return reply(rows=1) if rest == "kill 3" else reply(313)
         if name == "check":
             if rest == f"{key} absent":
                 return reply(207 if key in self.store else 0)

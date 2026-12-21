@@ -311,6 +311,10 @@ admin.user_add("carol", "n3w-pass", Role.READ)
 admin.user_role("carol", Role.WRITE)
 admin.users()                         # [User(name='bob', role=<Role.ADMIN: 'admin'>), ...]
 
+for c in admin.clients():             # ClientInfo(id=42, user='bob', ip='10.0.0.8', port=40022, kind=..., age=12)
+    if c.user == "bob" and c.age > 86400:
+        admin.clients_kill(c.id)      # True: closed
+
 admin.script_load("bank", open("bank.lua").read())
 admin.scripts()                       # ScriptList(scripts=['bank'], functions=[...], triggers=[...])
 
@@ -322,6 +326,8 @@ admin.list_saves()                    # archive names, oldest first
 ```
 
 `user_add` and `user_passwd` send the password inside the command, so they warn when the connection has no TLS. `restore()` replaces the whole database with an archive: everything written since that archive is lost.
+
+`clients()` lists the open connections, and `clients_kill()` closes one at once. The client may connect again: to keep someone out, change the password or delete the user, which also closes their connections. Both need a ZestDB server that has the `clients` command.
 
 ## Errors
 

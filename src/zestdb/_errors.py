@@ -273,6 +273,10 @@ class ReplicaReadOnlyError(AccessError):
     """312: a write, `call` or `restore` sent to a replica."""
 
 
+class ClientNotFoundError(AccessError):
+    """313: `clients kill`: no open connection has this id. `clients_kill()` returns False instead."""
+
+
 class UnknownConfigParamError(ConfigError):
     """400: unknown `scfg` parameter."""
 
@@ -376,6 +380,7 @@ _BY_CODE: dict[int, type[ZestError]] = {
     310: ReplicaNotAllowedError,
     311: NotPrimaryError,
     312: ReplicaReadOnlyError,
+    313: ClientNotFoundError,
     400: UnknownConfigParamError,
     401: InvalidConfigValueError,
     402: ConfigNotReloadableError,

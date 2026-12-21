@@ -140,6 +140,18 @@ def test_delete_if(client):
         client.delete_if("lock", 1)
 
 
+def test_admin_clients(client):
+    bob, unknown = client.admin.clients()
+    assert bob == zestdb.ClientInfo(
+        3, "bob", "10.0.0.8", 4242, zestdb.ClientKind.CLIENT, 7
+    )
+    assert unknown.user is None and unknown.kind is zestdb.ClientKind.OBSERVER
+    assert client.admin.clients_kill(bob.id) is True
+    assert client.admin.clients_kill(5) is False
+    with pytest.raises(TypeError):
+        client.admin.clients_kill("3")
+
+
 def test_check(client, server):
     assert client.check("k", None) is True
     assert client.check("k", "v") is False

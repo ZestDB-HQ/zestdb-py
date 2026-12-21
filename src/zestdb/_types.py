@@ -73,6 +73,17 @@ class Role(enum.StrEnum):
     """Only the replication handshake, for a replica server."""
 
 
+class ClientKind(enum.StrEnum):
+    """What a connection is used for, in `ClientInfo.kind`."""
+
+    CLIENT = "client"
+    """An ordinary connection."""
+    OBSERVER = "observer"
+    """The link of an `observe`."""
+    REPLICA = "replica"
+    """The link of a replica server."""
+
+
 class ReplicationRole(enum.StrEnum):
     """The replication role of a server, in `Info.replication`."""
 
@@ -143,6 +154,7 @@ class ReturnCode(enum.IntEnum):
     REPLICA_NOT_ALLOWED = 310
     NOT_PRIMARY = 311
     REPLICA_READ_ONLY = 312
+    CLIENT_NOT_FOUND = 313
     UNKNOWN_CONFIG_PARAM = 400
     INVALID_CONFIG_VALUE = 401
     CONFIG_NOT_RELOADABLE = 402
@@ -266,6 +278,27 @@ class User:
 
     name: str
     role: Role
+
+
+@dataclass(frozen=True)
+class ClientInfo:
+    """An open connection to the server, as listed by `client.admin.clients()`.
+
+    Attributes:
+        id: Its number, for `client.admin.clients_kill()`; never reused while the server runs.
+        user: The authenticated user, or None before the login.
+        ip: The client's address.
+        port: The client's port.
+        kind: What the connection is used for.
+        age: Seconds since it was opened.
+    """
+
+    id: int
+    user: str | None
+    ip: str
+    port: int
+    kind: ClientKind
+    age: int
 
 
 @dataclass(frozen=True)

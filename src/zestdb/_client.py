@@ -31,6 +31,8 @@ from ._types import (
     MAX_REQUEST_SIZE,
     MAX_USERNAME_LENGTH,
     OBSERVE_TIMEOUT,
+    ClientInfo,
+    ClientKind,
     ConfigParam,
     Duration,
     Event,
@@ -685,6 +687,36 @@ class _AdminCommands:
             "user ls", lambda r: [User(u["user"], Role(u["role"])) for u in _list(r)]
         )
 
+    # Connections
+
+    def clients(self) -> list[ClientInfo]:
+        """Return the open connections to the server, the oldest first."""
+        return self._run(
+            "clients",
+            lambda r: [
+                ClientInfo(
+                    c["id"],
+                    c["user"],
+                    c["ip"],
+                    c["port"],
+                    ClientKind(c["kind"]),
+                    c["age"],
+                )
+                for c in _list(r)
+            ],
+        )
+
+    def clients_kill(self, id: int) -> bool:
+        """Close a connection at once, whatever it is doing. The client may connect again.
+
+        Args:
+            id: The `id` of a `ClientInfo`.
+
+        Returns:
+            True if it was closed, False if no open connection has this id.
+        """
+        return self._run(f"clients kill {_positive_int(id, 'id')}", _found, (313,))
+
     # Scripts
 
     @staticmethod
@@ -882,6 +914,8 @@ if TYPE_CHECKING:
         def user_role(self, name: str, role: Role | str) -> "Pipeline": ...
         def user_del(self, name: str) -> "Pipeline": ...
         def users(self) -> "Pipeline": ...
+        def clients(self) -> "Pipeline": ...
+        def clients_kill(self, id: int) -> "Pipeline": ...
         def script_load(self, name: str, code: str) -> "Pipeline": ...
         def script_reload(self, name: str | None = None) -> "Pipeline": ...
         def script_del(self, name: str) -> "Pipeline": ...
