@@ -309,7 +309,8 @@ admin = client.admin
 
 admin.user_add("carol", "n3w-pass", Role.READ)
 admin.user_role("carol", Role.WRITE)
-admin.users()                         # [User(name='bob', role=<Role.ADMIN: 'admin'>), ...]
+admin.user_prefix("carol", "shop:")   # only the keys that start with shop:, None for every key
+admin.users()                         # [User(name='bob', role=<Role.ADMIN: 'admin'>, key_prefix=None), ...]
 
 for c in admin.clients():             # ClientInfo(id=42, user='bob', ip='10.0.0.8', port=40022, kind=..., age=12)
     if c.user == "bob" and c.age > 86400:

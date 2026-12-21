@@ -575,7 +575,7 @@ They need the admin role: a user without it gets PermissionDeniedError on the fi
 #### `client.admin.user_add()`
 
 ```python
-client.admin.user_add(name: str, password: str, role: Role | str = Role.WRITE) -> None
+client.admin.user_add(name: str, password: str, role: Role | str = Role.WRITE, *, key_prefix: str | None = None) -> None
 ```
 
 Create a user.
@@ -585,11 +585,12 @@ Create a user.
 - `name`: 1 to 64 characters, without `.`, whitespace, quote or backslash.
 - `password`: The password. It travels in the command: without TLS, this warns.
 - `role`: The user's role.
+- `key_prefix`: Limit the user to the keys that start with it, such as `app1:`; None for every key.
 
 **Raises**
 
 - `UserExistsError`: A user of that name already exists.
-- `InvalidRoleError`: The role is unknown.
+- `InvalidRoleError`: The role is unknown, or cannot have a `key_prefix` (`admin`, `replica`).
 
 #### `client.admin.user_passwd()`
 
@@ -616,8 +617,26 @@ Change a user's role; its open connections get it from their next command.
 **Raises**
 
 - `UserNotFoundError`: No user of that name.
-- `InvalidRoleError`: The role is unknown.
+- `InvalidRoleError`: The role is unknown, or the user has a key prefix and it is `admin` or `replica`.
 - `LastAdminError`: The change would leave no admin.
+
+#### `client.admin.user_prefix()`
+
+```python
+client.admin.user_prefix(name: str, key_prefix: str | None) -> None
+```
+
+Limit a `read` or `write` user to some keys, and close its open connections.
+
+**Args**
+
+- `name`: The user.
+- `key_prefix`: The user only reaches the keys that start with it, such as `app1:`; None for every key.
+
+**Raises**
+
+- `UserNotFoundError`: No user of that name.
+- `InvalidRoleError`: The user is an `admin` or a `replica`.
 
 #### `client.admin.user_del()`
 
@@ -1106,7 +1125,7 @@ The replication state of a server.
 
 ### `zestdb.User`
 
-Fields: `name, role`
+Fields: `name, role, key_prefix`
 
 A server user, as listed by `client.admin.users()`.
 
@@ -1114,6 +1133,7 @@ A server user, as listed by `client.admin.users()`.
 
 - `name`: The user name.
 - `role`: The user's role.
+- `key_prefix`: The user only reaches the keys that start with it; None for every key.
 
 ### `zestdb.ClientInfo`
 

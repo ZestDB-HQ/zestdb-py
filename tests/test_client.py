@@ -140,6 +140,24 @@ def test_delete_if(client):
         client.delete_if("lock", 1)
 
 
+def test_admin_key_prefix(client, server):
+    assert client.admin.users() == [
+        zestdb.User("a", zestdb.Role.ADMIN),
+        zestdb.User("b", zestdb.Role.READ, "p:"),
+    ]
+    with pytest.warns(zestdb.InsecureConnectionWarning):
+        client.admin.user_add("c", "pw", key_prefix="p:")
+    client.admin.user_prefix("c", "q:")
+    client.admin.user_prefix("c", None)
+    assert server.commands[-3:] == [
+        'user add c "pw" write p:',
+        "user prefix c q:",
+        "user prefix c",
+    ]
+    with pytest.raises(ValueError):
+        client.admin.user_prefix("c", "")
+
+
 def test_admin_clients(client):
     bob, unknown = client.admin.clients()
     assert bob == zestdb.ClientInfo(

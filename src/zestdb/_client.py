@@ -630,21 +630,31 @@ class _AdminCommands:
 
     # Users
 
-    def user_add(self, name: str, password: str, role: Role | str = Role.WRITE) -> None:
+    def user_add(
+        self,
+        name: str,
+        password: str,
+        role: Role | str = Role.WRITE,
+        *,
+        key_prefix: str | None = None,
+    ) -> None:
         """Create a user.
 
         Args:
             name: 1 to 64 characters, without `.`, whitespace, quote or backslash.
             password: The password. It travels in the command: without TLS, this warns.
             role: The user's role.
+            key_prefix: Limit the user to the keys that start with it, such as `app1:`; None for every key.
 
         Raises:
             UserExistsError: A user of that name already exists.
-            InvalidRoleError: The role is unknown.
+            InvalidRoleError: The role is unknown, or cannot have a `key_prefix` (`admin`, `replica`).
         """
         command = (
             f"user add {_username(name)} {quote(password)} {_word(str(role), 'role')}"
         )
+        if key_prefix is not None:
+            command += f" {_word(key_prefix, 'key_prefix')}"
         self._warn_password()
         return self._run(command, _none)
 
@@ -665,12 +675,26 @@ class _AdminCommands:
 
         Raises:
             UserNotFoundError: No user of that name.
-            InvalidRoleError: The role is unknown.
+            InvalidRoleError: The role is unknown, or the user has a key prefix and it is `admin` or `replica`.
             LastAdminError: The change would leave no admin.
         """
         return self._run(
             f"user role {_username(name)} {_word(str(role), 'role')}", _none
         )
+
+    def user_prefix(self, name: str, key_prefix: str | None) -> None:
+        """Limit a `read` or `write` user to some keys, and close its open connections.
+
+        Args:
+            name: The user.
+            key_prefix: The user only reaches the keys that start with it, such as `app1:`; None for every key.
+
+        Raises:
+            UserNotFoundError: No user of that name.
+            InvalidRoleError: The user is an `admin` or a `replica`.
+        """
+        prefix = "" if key_prefix is None else f" {_word(key_prefix, 'key_prefix')}"
+        return self._run(f"user prefix {_username(name)}{prefix}", _none)
 
     def user_del(self, name: str) -> None:
         """Delete a user and close its open connections.
@@ -684,7 +708,10 @@ class _AdminCommands:
     def users(self) -> list[User]:
         """Return the users and their roles, sorted by name."""
         return self._run(
-            "user ls", lambda r: [User(u["user"], Role(u["role"])) for u in _list(r)]
+            "user ls",
+            lambda r: [
+                User(u["user"], Role(u["role"]), u.get("keyPrefix")) for u in _list(r)
+            ],
         )
 
     # Connections
@@ -909,9 +936,12 @@ if TYPE_CHECKING:
         """What type checkers see of PipelineAdmin's commands: each one returns the pipeline."""
 
         def __init__(self, owner: "Pipeline", client: "Client") -> None: ...
-        def user_add(self, name: str, password: str, role: Role | str = Role.WRITE) -> "Pipeline": ...
+        def user_add(
+            self, name: str, password: str, role: Role | str = Role.WRITE, *, key_prefix: str | None = None
+        ) -> "Pipeline": ...
         def user_passwd(self, name: str, password: str) -> "Pipeline": ...
         def user_role(self, name: str, role: Role | str) -> "Pipeline": ...
+        def user_prefix(self, name: str, key_prefix: str | None) -> "Pipeline": ...
         def user_del(self, name: str) -> "Pipeline": ...
         def users(self) -> "Pipeline": ...
         def clients(self) -> "Pipeline": ...

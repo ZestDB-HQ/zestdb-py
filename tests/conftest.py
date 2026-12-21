@@ -175,6 +175,13 @@ class FakeServer:
             return (
                 reply(rows=1) if self.store.pop(key, None) is not None else reply(200)
             )
+        if command == "user ls":
+            users = (
+                '[{"role":"admin","user":"a"},{"keyPrefix":"p:","role":"read","user":"b"}]'
+            )
+            return reply(0, users, 2)
+        if name == "user":
+            return reply(rows=1)
         if command == "clients":
             return reply(
                 0,

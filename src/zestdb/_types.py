@@ -274,10 +274,12 @@ class User:
     Attributes:
         name: The user name.
         role: The user's role.
+        key_prefix: The user only reaches the keys that start with it; None for every key.
     """
 
     name: str
     role: Role
+    key_prefix: str | None = None
 
 
 @dataclass(frozen=True)
