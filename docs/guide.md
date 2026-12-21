@@ -226,7 +226,7 @@ with client.observe(Match.PREFIX, "sensor:") as stream:
             print(event.key, "deleted")
 ```
 
-`on="set"` or `on="del"` receives only one kind of event. The `read` role is enough. `expire`, `persist` and a key that expires give no event.
+`on="set"` or `on="del"` receives only one kind of event. The `read` role is enough, and a user limited to a key prefix only receives the changes of its own keys. `expire`, `persist` and a key that expires give no event.
 
 Each observer has its own connection, so `client` stays usable inside the loop; it counts in the server's `MaxConnections`. `stream.close()`, even from another thread, ends the loop.
 
@@ -246,7 +246,7 @@ while True:
         time.sleep(1)
 ```
 
-The server closes the connection when it stops, after a `restore`, when the user is deleted or changes password, and when more than 16 MiB of events wait to be read: keep the loop fast.
+The server closes the connection when it stops, after a `restore`, when the user is deleted or its password or key prefix changes, on a `clients_kill()`, and when more than 16 MiB of events wait to be read: keep the loop fast.
 
 ## Lua functions
 
@@ -359,7 +359,7 @@ except zestdb.ZestError as e:
 | `ServerError` | 5xx | `WriteFailedError`, `ArchiveFailedError` |
 | `ScriptingError` | 6xx | `ScriptError`, `FunctionNotFoundError` |
 
-The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get`, `jget`, `getdel` and `getset`, and `False` for `delete`, `delete_if`, `jset`, `jdel`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if`, or a `check` that does not match, gives `False`.
+The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get`, `jget`, `getdel` and `getset`, and `False` for `delete`, `delete_if`, `jset`, `jdel`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if`, or a `check` that does not match, gives `False`, and so does `clients_kill` for a connection that is not open.
 
 Network failures raise `zestdb.ConnectionError`, with the subclasses `zestdb.TLSError` and `zestdb.TimeoutError`. They also inherit from Python's built-in `ConnectionError` and `TimeoutError`. `e.retryable` is `True` for these and for `RateLimitedError`.
 

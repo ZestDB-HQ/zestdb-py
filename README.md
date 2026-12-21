@@ -58,7 +58,7 @@ with client.observe(Match.PREFIX, "user:") as stream:
         print(event.type, event.key, event.value)
 ```
 
-Admin commands (users, scripts, configuration, archives) live under `client.admin`. Every non-zero return code raises a typed exception under `zestdb.ZestError`, such as `zestdb.AuthenticationError` or `zestdb.KeyExistsError`.
+Admin commands (users, connections, slow commands, scripts, configuration, archives) live under `client.admin`. Every non-zero return code raises a typed exception under `zestdb.ZestError`, such as `zestdb.AuthenticationError` or `zestdb.KeyExistsError`.
 
 Use `tls=True` outside a trusted network, with `cert="ca.pem"` to check the server certificate. Without TLS, or without `cert`, the client emits `zestdb.InsecureConnectionWarning`.
 
