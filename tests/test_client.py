@@ -156,6 +156,25 @@ def test_check(client, server):
         client.check("k", 1)
 
 
+def test_json_fields(client, server):
+    assert client.jget("u", "/a", "?") == "?"
+    assert client.jset("u", "/a", 1) is False and client.jdel("u", "/a") is False
+    client.set("u", {"n": 1, "o": {"x": [1]}})
+    assert client.jget("u", "/n") == 1
+    assert client.jget("u", "/o") == {"x": [1]}
+    assert client.jget("u", "/none") is None
+    assert client.jset("u", "/first name", 'B"ob') is True
+    assert server.commands[-1] == 'jset u "/first name" "\\"B\\\\\\"ob\\""'
+    assert client.jget("u", "/first name") == 'B"ob'
+    assert client.jget("u", "/first name", raw=True) == '"B\\"ob"'
+    assert client.jset("u", "/n", "42") is True and client.jget("u", "/n") == "42"
+    assert client.jdel("u", "/n") is True and client.jdel("u", "/n") is False
+    p = client.pipeline().jset("u", "/b", None).jget("u", "/b", raw=True)
+    assert p.jdel("u", "/b").execute() == [True, "null", True]
+    with pytest.raises(zestdb.InvalidPointerError):
+        client.jget("u", "n")
+
+
 def test_getdel_and_getset(client):
     assert client.getset("k", {"a": 1}) is None
     assert client.getset("k", {"a": 2}, "?") == {"a": 1}

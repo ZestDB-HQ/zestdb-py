@@ -2,6 +2,7 @@
 
 import builtins
 import datetime
+import json
 import math
 import os
 import re
@@ -301,6 +302,31 @@ class _Commands:
             f"getby{_pattern(match, pattern)}{_limit(limit)}{_after(after)}", _entries
         )
 
+    def jget(
+        self, key: str, pointer: str, default: Value = None, *, raw: bool = False
+    ) -> Value:
+        """Return a part of the JSON value of `key`, without receiving the rest.
+
+        Args:
+            key: The key.
+            pointer: A JSON Pointer, such as `/address/city` or `/tags/0`; `""` is the whole document.
+            default: Returned when the key or that part does not exist. A JSON `null` also gives None.
+            raw: Return the JSON text exactly, without decoding (a string keeps its quotes).
+
+        Raises:
+            InvalidPointerError: `pointer` does not start with `/`, or has a `~` not followed by `0` or `1`.
+            NotJsonError: The value of `key` is not JSON.
+        """
+
+        def convert(r: Reply) -> Value:
+            if r.code != 0:
+                return default
+            return r.raw_response if raw else _value(r)
+
+        return self._run(
+            f"jget {_word(key, 'key')} {quote(pointer)}", convert, (200, 213)
+        )
+
     def info(self) -> Info:
         """Return the database summary. Allowed to the read role."""
         return self._run("info", lambda r: parse_info(_dict(r)))
@@ -469,6 +495,46 @@ class _Commands:
 
         return self._run(
             f"getset {_word(key, 'key')} {quote(encode_value(value))}", convert
+        )
+
+    def jset(self, key: str, pointer: str, value: Value) -> bool:
+        """Replace or add a part of the JSON value of `key`. The rest and the TTL are kept.
+
+        Args:
+            key: The key.
+            pointer: A JSON Pointer; `/tags/-` appends to the array `tags`.
+            value: The new part. Unlike in `set()`, a str is a JSON string too: `"42"` stays a text.
+
+        Returns:
+            True if it was written, False if the key, or the parent of that part, does not exist.
+
+        Raises:
+            InvalidPointerError: `pointer` does not start with `/`, or has a `~` not followed by `0` or `1`.
+            NotJsonError: The value of `key` is not JSON.
+        """
+        data = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        return self._run(
+            f"jset {_word(key, 'key')} {quote(pointer)} {quote(data)}",
+            _found,
+            (200, 213),
+        )
+
+    def jdel(self, key: str, pointer: str) -> bool:
+        """Delete a part of the JSON value of `key`. The rest and the TTL are kept.
+
+        Args:
+            key: The key.
+            pointer: A JSON Pointer, other than `""`: use `delete()` for the whole value.
+
+        Returns:
+            True if it was deleted, False if the key or that part does not exist.
+
+        Raises:
+            InvalidPointerError: `pointer` is empty, does not start with `/`, or has a `~` not followed by `0` or `1`.
+            NotJsonError: The value of `key` is not JSON.
+        """
+        return self._run(
+            f"jdel {_word(key, 'key')} {quote(pointer)}", _found, (200, 213)
         )
 
     def expire(self, key: str, seconds: Duration) -> bool:
@@ -782,6 +848,7 @@ if TYPE_CHECKING:
         def get_by(
             self, match: Match | str, pattern: str, *, limit: int | None = None, after: str | None = None
         ) -> Self: ...
+        def jget(self, key: str, pointer: str, default: Value = None, *, raw: bool = False) -> Self: ...
         def info(self) -> Self: ...
         def help(self) -> Self: ...
         def set(
@@ -795,6 +862,8 @@ if TYPE_CHECKING:
         def delete_if(self, key: str, expected: str) -> Self: ...
         def getdel(self, key: str, default: Value = None, *, raw: bool = False) -> Self: ...
         def getset(self, key: str, value: Value, default: Value = None, *, raw: bool = False) -> Self: ...
+        def jset(self, key: str, pointer: str, value: Value) -> Self: ...
+        def jdel(self, key: str, pointer: str) -> Self: ...
         def expire(self, key: str, seconds: Duration) -> Self: ...
         def expireat(self, key: str, when: Timestamp) -> Self: ...
         def persist(self, key: str) -> Self: ...

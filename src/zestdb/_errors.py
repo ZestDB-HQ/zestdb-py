@@ -156,6 +156,10 @@ class InvalidValueFormatError(RequestError):
     """113: a value is not between double quotes, or something follows it."""
 
 
+class InvalidPointerError(RequestError):
+    """114: `jget`, `jset` or `jdel` with an invalid JSON Pointer, or `jdel` on the whole document."""
+
+
 class KeyNotFoundError(DataError):
     """200: the key does not exist, was deleted or has expired."""
 
@@ -207,6 +211,14 @@ class TransactionConflictError(DataError):
     def index(self) -> int:
         """The position of the failed `check` in the transaction, from 0."""
         return int(self.response["index"])
+
+
+class NotJsonError(DataError):
+    """212: `jget`, `jset` or `jdel` on a value that is not JSON."""
+
+
+class PathNotFoundError(DataError):
+    """213: the pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False."""
 
 
 class AuthenticationError(AccessError):
@@ -336,6 +348,7 @@ _BY_CODE: dict[int, type[ZestError]] = {
     111: PayloadTooLargeError,
     112: InvalidIncrementError,
     113: InvalidValueFormatError,
+    114: InvalidPointerError,
     200: KeyNotFoundError,
     201: InvalidKeyError,
     202: ValueTooLargeError,
@@ -348,6 +361,8 @@ _BY_CODE: dict[int, type[ZestError]] = {
     209: ArchiveNotFoundError,
     210: InvalidArchiveError,
     211: TransactionConflictError,
+    212: NotJsonError,
+    213: PathNotFoundError,
     300: AuthenticationError,
     301: PermissionDeniedError,
     302: SessionRevokedError,

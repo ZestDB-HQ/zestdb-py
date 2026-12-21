@@ -256,6 +256,26 @@ Return the entries whose key matches `pattern`, values decoded like `get()`.
 - `limit`: Return only the entries of the `limit` smallest keys, sorted.
 - `after`: Return only the keys that sort after this one: the last key of the previous page.
 
+#### `client.jget()`
+
+```python
+client.jget(key: str, pointer: str, default: Value = None, *, raw: bool = False) -> Value
+```
+
+Return a part of the JSON value of `key`, without receiving the rest.
+
+**Args**
+
+- `key`: The key.
+- `pointer`: A JSON Pointer, such as `/address/city` or `/tags/0`; `""` is the whole document.
+- `default`: Returned when the key or that part does not exist. A JSON `null` also gives None.
+- `raw`: Return the JSON text exactly, without decoding (a string keeps its quotes).
+
+**Raises**
+
+- `InvalidPointerError`: `pointer` does not start with `/`, or has a `~` not followed by `0` or `1`.
+- `NotJsonError`: The value of `key` is not JSON.
+
 #### `client.info()`
 
 ```python
@@ -427,6 +447,51 @@ Store `value` under `key` like `set()`, removing any TTL, and return the value i
 **Raises**
 
 - `EmptyValueError`: `value` is the empty string.
+
+#### `client.jset()`
+
+```python
+client.jset(key: str, pointer: str, value: Value) -> bool
+```
+
+Replace or add a part of the JSON value of `key`. The rest and the TTL are kept.
+
+**Args**
+
+- `key`: The key.
+- `pointer`: A JSON Pointer; `/tags/-` appends to the array `tags`.
+- `value`: The new part. Unlike in `set()`, a str is a JSON string too: `"42"` stays a text.
+
+**Returns**
+
+True if it was written, False if the key, or the parent of that part, does not exist.
+
+**Raises**
+
+- `InvalidPointerError`: `pointer` does not start with `/`, or has a `~` not followed by `0` or `1`.
+- `NotJsonError`: The value of `key` is not JSON.
+
+#### `client.jdel()`
+
+```python
+client.jdel(key: str, pointer: str) -> bool
+```
+
+Delete a part of the JSON value of `key`. The rest and the TTL are kept.
+
+**Args**
+
+- `key`: The key.
+- `pointer`: A JSON Pointer, other than `""`: use `delete()` for the whole value.
+
+**Returns**
+
+True if it was deleted, False if the key or that part does not exist.
+
+**Raises**
+
+- `InvalidPointerError`: `pointer` is empty, does not start with `/`, or has a `~` not followed by `0` or `1`.
+- `NotJsonError`: The value of `key` is not JSON.
 
 #### `client.expire()`
 
@@ -880,7 +945,7 @@ What happened to a key, in an `Event`.
 
 | Member | Value | Meaning |
 | --- | --- | --- |
-| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `incr`, `set_by`, a transaction, a script... |
+| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `jset`, `jdel`, `incr`, `set_by`, a transaction, a script... |
 | `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction. A key that expires gives no event. |
 
 ### `zestdb.Role`
@@ -1106,6 +1171,7 @@ InsecureConnectionWarning (UserWarning)
 | 111 | `PayloadTooLargeError` | `RequestError` | The request exceeds 64 MiB (1 MiB before authentication). |
 | 112 | `InvalidIncrementError` | `RequestError` | The `incr` / `decr` increment is not an integer. |
 | 113 | `InvalidValueFormatError` | `RequestError` | A value is not between double quotes, or something follows it. |
+| 114 | `InvalidPointerError` | `RequestError` | `jget`, `jset` or `jdel` with an invalid JSON Pointer, or `jdel` on the whole document. |
 | 200 | `KeyNotFoundError` | `DataError` | The key does not exist, was deleted or has expired. |
 | 201 | `InvalidKeyError` | `DataError` | The key is longer than `MaxKeySize`. |
 | 202 | `ValueTooLargeError` | `DataError` | The value is longer than `MaxValueSize`. |
@@ -1118,6 +1184,8 @@ InsecureConnectionWarning (UserWarning)
 | 209 | `ArchiveNotFoundError` | `DataError` | `restore`: no such archive in `ArchiveStoragePath`. |
 | 210 | `InvalidArchiveError` | `DataError` | `restore`: the archive is unreadable or unsafe; the database is left unchanged. |
 | 211 | `TransactionConflictError` | `DataError` | A `check` of a transaction failed, and nothing was applied. Read the values again and retry. |
+| 212 | `NotJsonError` | `DataError` | `jget`, `jset` or `jdel` on a value that is not JSON. |
+| 213 | `PathNotFoundError` | `DataError` | The pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False. |
 | 300 | `AuthenticationError` | `AccessError` | Wrong user or password, or the user is locked out for 60 s after 5 failures. |
 | 301 | `PermissionDeniedError` | `AccessError` | The user's role does not allow this command. |
 | 302 | `SessionRevokedError` | `AccessError` | The user was deleted or its password changed; the connection is closed. |

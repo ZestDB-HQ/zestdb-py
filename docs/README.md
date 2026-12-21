@@ -18,5 +18,5 @@ with zestdb.connect("localhost", username="bob", password="s3cret") as client:
 
 | Page | Content |
 | --- | --- |
-| [Guide](guide.md) | Connecting, values, expiration, pattern commands, following changes, pipelines, transactions, administration, errors |
+| [Guide](guide.md) | Connecting, values, JSON fields, expiration, pattern commands, following changes, pipelines, transactions, administration, errors |
 | [API reference](api.md) | Every function, class, enum, exception and constant of the package |

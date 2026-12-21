@@ -55,7 +55,7 @@ class EventType(enum.StrEnum):
     """What happened to a key, in an `Event`."""
 
     SET = "set"
-    """A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `incr`, `set_by`, a transaction, a script..."""
+    """A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `jset`, `jdel`, `incr`, `set_by`, a transaction, a script..."""
     DELETE = "del"
     """The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction. A key that expires gives no event."""
 
@@ -115,6 +115,7 @@ class ReturnCode(enum.IntEnum):
     PAYLOAD_TOO_LARGE = 111
     INVALID_INCREMENT = 112
     INVALID_VALUE_FORMAT = 113
+    INVALID_POINTER = 114
     KEY_NOT_FOUND = 200
     INVALID_KEY = 201
     INVALID_VALUE = 202
@@ -127,6 +128,8 @@ class ReturnCode(enum.IntEnum):
     ARCHIVE_NOT_FOUND = 209
     INVALID_ARCHIVE = 210
     TRANSACTION_CONFLICT = 211
+    NOT_JSON = 212
+    PATH_NOT_FOUND = 213
     AUTH_FAILED = 300
     PERMISSION_DENIED = 301
     SESSION_REVOKED = 302

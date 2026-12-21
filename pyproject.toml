@@ -1,6 +1,6 @@
 [project]
 name = "zestdb-py"
-version = "0.4.0"
+version = "0.5.0"
 description = "Official Python client for ZestDB, a disk-persistent key-value database written in C++"
 readme = "README.md"
 license = "MIT"

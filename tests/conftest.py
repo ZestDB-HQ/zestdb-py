@@ -181,6 +181,22 @@ class FakeServer:
             if key not in self.store:
                 return reply(200)
             return reply(0 if self.store[key] == values[0] else 208)
+        if name in ("jget", "jset", "jdel"):  # only the fields of the document itself
+            if key not in self.store:
+                return reply(200)
+            if not values[0].startswith("/"):
+                return reply(114)
+            doc, field = json.loads(self.store[key]), values[0][1:]
+            if name != "jset" and field not in doc:
+                return reply(213)
+            if name == "jget":
+                return reply(0, json.dumps(doc[field]), 1)
+            if name == "jset":
+                doc[field] = json.loads(values[1])
+            else:
+                del doc[field]
+            self.store[key] = json.dumps(doc)
+            return reply(rows=1)
         if name == "getdel":
             return reply(0, self.store.pop(key), 1) if key in self.store else reply(200)
         if name == "getset":
