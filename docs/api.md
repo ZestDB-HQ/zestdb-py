@@ -1236,7 +1236,7 @@ InsecureConnectionWarning (UserWarning)
 | 212 | `NotJsonError` | `DataError` | `jget`, `jset` or `jdel` on a value that is not JSON. |
 | 213 | `PathNotFoundError` | `DataError` | The pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False. |
 | 300 | `AuthenticationError` | `AccessError` | Wrong user or password, or the user is locked out for 60 s after 5 failures from this address. |
-| 301 | `PermissionDeniedError` | `AccessError` | The user's role does not allow this command. |
+| 301 | `PermissionDeniedError` | `AccessError` | The user's role does not allow this command, or the key is outside the user's `keyPrefix`. |
 | 302 | `SessionRevokedError` | `AccessError` | The user was deleted or its password changed; the connection is closed. |
 | 303 | `ReadOnlyError` | `AccessError` | `readOnly` is enabled and the command writes. |
 | 304 | `RateLimitedError` | `AccessError` | The user's rate or bandwidth limit is exceeded; the command was not run. Retry later. |

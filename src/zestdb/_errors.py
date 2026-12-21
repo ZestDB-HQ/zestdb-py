@@ -226,7 +226,7 @@ class AuthenticationError(AccessError):
 
 
 class PermissionDeniedError(AccessError):
-    """301: the user's role does not allow this command."""
+    """301: the user's role does not allow this command, or the key is outside the user's `keyPrefix`."""
 
 
 class SessionRevokedError(AccessError):
