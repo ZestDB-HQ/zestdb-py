@@ -170,6 +170,20 @@ def test_admin_clients(client):
         client.admin.clients_kill("3")
 
 
+def test_admin_slowlog(client):
+    first, second = client.admin.slowlog()
+    assert first == zestdb.SlowCommand(
+        datetime.datetime(2026, 12, 21, 9, 20, 11, 904000, tzinfo=datetime.UTC),
+        "bob",
+        "10.0.0.9",
+        "keys",
+        0,
+        412.7,
+    )
+    assert second.ip is None and second.code == zestdb.ReturnCode.ARCHIVE_FAILED
+    assert client.admin.slowlog_clear() == 2
+
+
 def test_check(client, server):
     assert client.check("k", None) is True
     assert client.check("k", "v") is False

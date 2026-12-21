@@ -43,6 +43,7 @@ from ._types import (
     Reply,
     Role,
     ScriptList,
+    SlowCommand,
     Timestamp,
     User,
     Value,
@@ -744,6 +745,29 @@ class _AdminCommands:
         """
         return self._run(f"clients kill {_positive_int(id, 'id')}", _found, (313,))
 
+    # Slow commands
+
+    def slowlog(self) -> list[SlowCommand]:
+        """Return the latest commands slower than the server's `SlowLogThreshold`, the newest first."""
+        return self._run(
+            "slowlog",
+            lambda r: [
+                SlowCommand(
+                    datetime.datetime.fromisoformat(c["time"]),
+                    c["user"],
+                    c["ip"],
+                    c["command"],
+                    c["code"],
+                    c["ms"],
+                )
+                for c in _list(r)
+            ],
+        )
+
+    def slowlog_clear(self) -> int:
+        """Forget the slow commands. Return how many there were."""
+        return self._run("slowlog clear", lambda r: r.affected_rows)
+
     # Scripts
 
     @staticmethod
@@ -946,6 +970,8 @@ if TYPE_CHECKING:
         def users(self) -> "Pipeline": ...
         def clients(self) -> "Pipeline": ...
         def clients_kill(self, id: int) -> "Pipeline": ...
+        def slowlog(self) -> "Pipeline": ...
+        def slowlog_clear(self) -> "Pipeline": ...
         def script_load(self, name: str, code: str) -> "Pipeline": ...
         def script_reload(self, name: str | None = None) -> "Pipeline": ...
         def script_del(self, name: str) -> "Pipeline": ...

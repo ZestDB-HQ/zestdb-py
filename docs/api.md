@@ -683,6 +683,22 @@ Close a connection at once, whatever it is doing. The client may connect again.
 
 True if it was closed, False if no open connection has this id.
 
+#### `client.admin.slowlog()`
+
+```python
+client.admin.slowlog() -> list[SlowCommand]
+```
+
+Return the latest commands slower than the server's `SlowLogThreshold`, the newest first.
+
+#### `client.admin.slowlog_clear()`
+
+```python
+client.admin.slowlog_clear() -> int
+```
+
+Forget the slow commands. Return how many there were.
+
 #### `client.admin.script_load()`
 
 ```python
@@ -1149,6 +1165,21 @@ An open connection to the server, as listed by `client.admin.clients()`.
 - `port`: The client's port.
 - `kind`: What the connection is used for.
 - `age`: Seconds since it was opened.
+
+### `zestdb.SlowCommand`
+
+Fields: `time, user, ip, command, code, ms`
+
+A slow command, as listed by `client.admin.slowlog()`.
+
+**Attributes**
+
+- `time`: When it ended.
+- `user`: Who sent it; `ZestLocalAdmin` for the server's console.
+- `ip`: The client's address, or None for the server's console.
+- `command`: The command, up to 500 characters, with its passwords masked.
+- `code`: Its return code.
+- `ms`: How long it ran, in milliseconds.
 
 ### `zestdb.ScriptList`
 

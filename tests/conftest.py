@@ -182,6 +182,15 @@ class FakeServer:
             return reply(0, users, 2)
         if name == "user":
             return reply(rows=1)
+        if command == "slowlog":
+            return reply(
+                0,
+                '[{"time":"2026-12-21T09:20:11.904Z","user":"bob","ip":"10.0.0.9","command":"keys","code":0,"ms":412.7},'
+                '{"time":"2026-12-21T09:20:10.000Z","user":"ZestLocalAdmin","ip":null,"command":"save","code":504,"ms":120}]',
+                2,
+            )
+        if command == "slowlog clear":
+            return reply(rows=2)
         if command == "clients":
             return reply(
                 0,

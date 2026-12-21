@@ -316,6 +316,9 @@ for c in admin.clients():             # ClientInfo(id=42, user='bob', ip='10.0.0
     if c.user == "bob" and c.age > 86400:
         admin.clients_kill(c.id)      # True: closed
 
+for c in admin.slowlog():             # the latest slow commands, the newest first
+    print(f"{c.ms:.0f} ms  {c.user}  {c.command}")
+
 admin.script_load("bank", open("bank.lua").read())
 admin.scripts()                       # ScriptList(scripts=['bank'], functions=[...], triggers=[...])
 
@@ -329,6 +332,8 @@ admin.list_saves()                    # archive names, oldest first
 `user_add` and `user_passwd` send the password inside the command, so they warn when the connection has no TLS. `restore()` replaces the whole database with an archive: everything written since that archive is lost.
 
 `clients()` lists the open connections, and `clients_kill()` closes one at once. The client may connect again: to keep someone out, change the password or delete the user, which also closes their connections. Both need a ZestDB server that has the `clients` command.
+
+`slowlog()` lists the commands that took at least the server's `SlowLogThreshold` (100 ms by default), and `slowlog_clear()` empties the list. They need a server that has the `slowlog` command.
 
 ## Errors
 

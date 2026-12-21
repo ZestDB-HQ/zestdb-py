@@ -304,6 +304,27 @@ class ClientInfo:
 
 
 @dataclass(frozen=True)
+class SlowCommand:
+    """A slow command, as listed by `client.admin.slowlog()`.
+
+    Attributes:
+        time: When it ended.
+        user: Who sent it; `ZestLocalAdmin` for the server's console.
+        ip: The client's address, or None for the server's console.
+        command: The command, up to 500 characters, with its passwords masked.
+        code: Its return code.
+        ms: How long it ran, in milliseconds.
+    """
+
+    time: datetime.datetime
+    user: str | None
+    ip: str | None
+    command: str
+    code: int
+    ms: float
+
+
+@dataclass(frozen=True)
 class ScriptList:
     """The loaded Lua scripts, as listed by `client.admin.scripts()`; each list is sorted by name.
 
