@@ -209,7 +209,7 @@ while page := client.get_by(Match.PREFIX, "user:", limit=1000, after=after):
     after = next(reversed(page))
 ```
 
-A key present from the first page to the last is returned exactly once. Each page scans all the keys in the server's memory, so prefer large pages. `after` needs a ZestDB server that has the `delif` command: an older one ignores it in `get_by` and would answer the first page forever.
+A key present from the first page to the last is returned exactly once. With `PREFIX` or no pattern, a page only costs the entries it returns; with the other modes, the server also tests the keys in between, so prefer large pages when few of them match. `after` needs a ZestDB server that has the `delif` command: an older one ignores it in `get_by` and would answer the first page forever.
 
 ## Following changes
 
