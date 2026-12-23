@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import struct
 from typing import Any
 
@@ -34,10 +35,20 @@ def _reject_constant(name: str) -> Any:
     raise ValueError(name)
 
 
+_VALUE_DECODER = json.JSONDecoder(parse_constant=_reject_constant)
+# Valid JSON starts an object, an array or a string, or is just a number, a boolean or null
+_MAYBE_JSON = re.compile(
+    r'[ \t\r\n]*(?:[{\["]|'
+    r"(?:-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null)[ \t\r\n]*\Z)"
+)
+
+
 def decode_value(text: str) -> Any:
     """Decode a stored text that is valid JSON; return any other text unchanged."""
+    if not _MAYBE_JSON.match(text):
+        return text  # failing to decode it would cost more than reading its reply
     try:
-        return json.loads(text, parse_constant=_reject_constant)
+        return _VALUE_DECODER.decode(text)
     except ValueError:
         return text
 

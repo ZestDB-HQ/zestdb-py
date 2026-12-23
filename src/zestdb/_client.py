@@ -64,7 +64,7 @@ def _word(value: Any, what: str) -> str:
     """A non-empty str without whitespace: the server splits commands on whitespace."""
     if not isinstance(value, str):
         raise TypeError(f"{what} must be a str, not {type(value).__name__}")
-    if not value or any(c.isspace() for c in value):
+    if value.split() != [value]:  # far cheaper than isspace() on each character
         raise ValueError(f"{what} must be non-empty and hold no whitespace: {value!r}")
     return value
 
@@ -1189,9 +1189,9 @@ class Client(_Commands):
             if not chunk:
                 raise errors.ConnectionError("the server closed the connection")
             buf += chunk
-            if buf.endswith(
-                b"\n"
-            ):  # every reply ends with a newline: only try to parse then
+            # The last reply ends with a newline, the separator between two replies with "\r\n":
+            # a chunk that stops between two of them must not decode all those before it again
+            if buf.endswith(b"\n") and not buf.endswith(b"\r\n"):
                 replies = parse_replies(bytes(buf), count)
                 if replies is not None:
                     return replies

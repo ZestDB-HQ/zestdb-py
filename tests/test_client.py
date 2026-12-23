@@ -5,12 +5,13 @@ import threading
 import time
 import warnings
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from conftest import PASSWORD, USER, reply
 
 import zestdb
-from zestdb._protocol import build_frame, parse_replies
+from zestdb._protocol import build_frame, decode_value, parse_replies
 
 # --- protocol ----------------------------------------------------------------------------------------
 
@@ -49,6 +50,42 @@ def test_parse_replies_does_not_split_inside_embedded_json():
 def test_parse_replies_rejects_extra_replies():
     with pytest.raises(zestdb.ProtocolError):
         parse_replies((reply() + "\n" + reply() + "\n").encode(), 1)
+
+
+def test_a_reply_is_decoded_once_wherever_it_is_cut(monkeypatch):
+    parts = [reply(0, "a", 1), reply(200), reply(0, "b", 1)]
+    data = ("\r\n\r\n".join(parts) + "\n").encode()
+    decoded = []
+
+    def record(received, count):
+        decoded.append(received)
+        return parse_replies(received, count)
+
+    monkeypatch.setattr("zestdb._client.parse_replies", record)
+    for cut in range(1, len(data)):
+        sock = Mock()
+        sock.recv.side_effect = [data[:cut], data[cut:]]
+        replies = zestdb.Client._roundtrip(sock, b"", 3)
+        assert [r.response for r in replies] == ["a", "", "b"]
+    assert decoded == [data] * (len(data) - 1)
+
+
+def test_decode_value_decodes_valid_json_only():
+    decoded = {
+        "42": 42,
+        " -1.5e3\n": -1500.0,
+        "true": True,
+        "null": None,
+        '"a"': "a",
+        '\t{"a": [1]}': {"a": [1]},
+    }
+    for text, value in decoded.items():
+        got = decode_value(text)
+        assert got == value and type(got) is type(value), text
+    # Dates, ids and words that start like JSON, malformed JSON, and what only Python takes for JSON
+    kept = "v_1|2026-12-22|3f2a|01|1.|-|1 2|true story|{a}|[1|NaN|-Infinity|[NaN]"
+    for text in [*kept.split("|"), "", " ", "\ufeff1", "\u0661"]:
+        assert decode_value(text) == text
 
 
 # --- errors ------------------------------------------------------------------------------------------
@@ -287,8 +324,9 @@ def test_call_arguments_are_converted_like_values(client, server):
 
 
 def test_arguments_are_checked_before_sending(client, server):
-    with pytest.raises(ValueError):
-        client.get("a key")
+    for key in ("", "a key", " a", "a\n", "a\u00a0b", "a\x1cb"):
+        with pytest.raises(ValueError):
+            client.get(key)
     with pytest.raises(ValueError):
         client.count(zestdb.Match.PREFIX)
     with pytest.raises(ValueError):
