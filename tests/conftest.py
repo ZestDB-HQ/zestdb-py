@@ -56,6 +56,7 @@ class FakeServer:
         self.commands: list[str] = []
         self.observers: list[socket.socket] = []
         self.events_with_reply = b""  # sent along with the reply to `observe`
+        self.observe_response = '{"historyId":"h1","nextSeq":5}'
         self._clients: list[socket.socket] = []
         self._listener = socket.create_server(("127.0.0.1", 0))
         self.port = self._listener.getsockname()[1]
@@ -109,8 +110,14 @@ class FakeServer:
                     if " ( " in commands[0] + " ":
                         conn.sendall((reply(107) + "\n").encode())
                         continue
+                    if " from lost " in commands[0]:
+                        conn.sendall((reply(214) + "\n").encode())
+                        continue
                     self.observers.append(conn)
-                    conn.sendall((reply() + "\n").encode() + self.events_with_reply)
+                    conn.sendall(
+                        (reply(0, self.observe_response) + "\n").encode()
+                        + self.events_with_reply
+                    )
                     continue
                 conn.sendall(
                     ("\r\n\r\n".join(self.handle(c) for c in commands) + "\n").encode()

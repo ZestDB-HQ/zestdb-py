@@ -489,7 +489,9 @@ def test_observe_errors(client, server):
     with pytest.raises(ValueError):
         client.observe("sw", "a b")
     with pytest.raises(ValueError):
-        client.observe("sw", "a", on="expire")
+        client.observe("sw", "a", on="get")
+    with pytest.raises(ValueError):
+        client.observe("sw", "a", resume=zestdb.Position("a b", 1))
     assert server.commands == []
     with pytest.raises(zestdb.InvalidRegexError):
         client.observe("re", "(")
@@ -499,6 +501,51 @@ def test_observe_errors(client, server):
     client.close()
     with pytest.raises(zestdb.ConnectionError):
         client.observe("sw", "a")
+
+
+def test_observe_expiries(client, server):
+    server.events_with_reply = b'{"event":"expire","key":"s:1","seq":9}\n'
+    with client.observe("sw", "s:", on=[zestdb.EventType.SET, "expire"]) as stream:
+        assert next(stream) == zestdb.Event(zestdb.EventType.EXPIRE, "s:1", None, 9)
+    assert server.commands == ["observe sw s: on set expire"]
+
+
+def test_observe_resumes_from_a_position(client, server):
+    server.events_with_reply = SET + DEL
+    with client.observe("sw", "s:") as stream:
+        assert stream.position == zestdb.Position("h1", 5)
+        next(stream)
+        assert stream.position == zestdb.Position("h1", 7)  # DEL is received, not given
+    server.events_with_reply = b""
+    with client.observe("sw", "s:", on="del", resume=stream.position) as again:
+        assert again.position == zestdb.Position("h1", 7)  # not 5: the changes since 7 are still to come
+    assert server.commands[-1] == "observe sw s: on del from h1 7"
+    with pytest.raises(zestdb.HistoryLostError):
+        client.observe("sw", "s:", resume=zestdb.Position("lost", 1))
+
+    server.observe_response = ""  # an older server
+    server.events_with_reply = SET
+    with client.observe("sw", "s:") as stream:
+        next(stream)
+        assert stream.position is None
+
+
+def test_observe_several_patterns(client, server):
+    with client.observe("sw", "s:") as stream:
+        server.observers[0].sendall(SET + b"\n" + DEL)  # before the reply to the next observe
+        server.events_with_reply = b'{"event":"set","key":"t","seq":3,"value":"x"}\n'
+        stream.observe("eq", "t", on="set", resume=zestdb.Position("h1", 2))
+        assert [next(stream).seq, stream.position.seq] == [7, 2]
+        assert [next(stream).seq, stream.position.seq] == [9, 2]
+        assert [next(stream).seq, stream.position.seq] == [3, 3]
+        server.events_with_reply = b""
+        with pytest.raises(zestdb.InvalidRegexError):
+            stream.observe("re", "(")
+        server.observers[0].sendall(DEL)
+        assert next(stream).seq == 9  # still open after a refusal
+    with pytest.raises(zestdb.ConnectionError):
+        stream.observe("sw", "a")
+    assert server.commands == ["observe sw s:", "observe eq t on set from h1 2", "observe re ("]
 
 
 def test_observe_raises_when_the_connection_is_lost(client, server):

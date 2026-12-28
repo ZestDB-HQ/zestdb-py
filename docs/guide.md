@@ -228,25 +228,36 @@ with client.observe(Match.PREFIX, "sensor:") as stream:
             print(event.key, "deleted")
 ```
 
-`on="set"` or `on="del"` receives only one kind of event. The `read` role is enough, and a user limited to a key prefix only receives the changes of its own keys. `expire`, `persist` and a key that expires give no event.
+`on` chooses the events: `"set"`, `"del"`, `"expire"`, or a list of them. Without it, the loop receives the writes and the deletions, so ask for the keys that reach the end of their TTL with `on=["set", "del", "expire"]`. The `read` role is enough, and a user limited to a key prefix only receives the changes of its own keys. The commands `expire` and `persist` give no event.
 
-Each observer has its own connection, so `client` stays usable inside the loop; it counts in the server's `MaxConnections`. `stream.close()`, even from another thread, ends the loop.
+Each observer has its own connection, so `client` stays usable inside the loop; it counts in the server's `MaxConnections`. `stream.close()`, even from another thread, ends the loop. To follow several patterns on one connection, add them with `stream.observe(Match.PREFIX, "alarm:")`, from the thread of the loop.
 
-If the connection is lost, the loop raises `ConnectionError`. The client does not reconnect by itself, because the changes made meanwhile are lost. To keep a copy up to date, start observing before reading the current state, and do both again after an error:
+If the connection is lost, the loop raises `ConnectionError`. The client does not reconnect by itself: observe again with `resume=stream.position`, and the server first sends the changes made meanwhile. The last event received comes again, since the others of its transaction may have been lost.
+
+The server only keeps its last writes in memory. When it no longer has them all, or after its restart or a `restore`, `observe()` raises `HistoryLostError`: read the keys again. To keep a copy up to date, start observing before reading the current state:
 
 ```python
+position = None
 while True:
     try:
-        with client.observe(Match.PREFIX, "config:") as stream:
-            cache = client.get_by(Match.PREFIX, "config:")
-            for event in stream:
-                if event.type is EventType.SET:
-                    cache[event.key] = event.value
-                else:
-                    cache.pop(event.key, None)
+        with client.observe(Match.PREFIX, "config:", on=list(EventType), resume=position) as stream:
+            if position is None:
+                cache = client.get_by(Match.PREFIX, "config:")
+            try:
+                for event in stream:
+                    if event.type is EventType.SET:
+                        cache[event.key] = event.value
+                    else:
+                        cache.pop(event.key, None)
+            finally:
+                position = stream.position
+    except zestdb.HistoryLostError:
+        position = None
     except zestdb.ConnectionError:
         time.sleep(1)
 ```
+
+`"expire"`, several events, `resume` and `stream.observe()` need a server later than 0.5.1. An older one refuses the first three with `InvalidModeError`, and closes the connection on the last.
 
 The server closes the connection when it stops, after a `restore`, when the user is deleted or its password or key prefix changes, on a `clients_kill()`, and when more than 16 MiB of events wait to be read: keep the loop fast.
 

@@ -226,6 +226,10 @@ class PathNotFoundError(DataError):
     """213: the pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False."""
 
 
+class HistoryLostError(DataError):
+    """214: `observe()` cannot resume, the server no longer has every change since that position: observe without `resume`, then read the keys again."""
+
+
 class AuthenticationError(AccessError):
     """300: wrong user or password, or the user is locked out for 60 s after 5 failures from this address."""
 
@@ -372,6 +376,7 @@ _BY_CODE: dict[int, type[ZestError]] = {
     211: TransactionConflictError,
     212: NotJsonError,
     213: PathNotFoundError,
+    214: HistoryLostError,
     300: AuthenticationError,
     301: PermissionDeniedError,
     302: SessionRevokedError,

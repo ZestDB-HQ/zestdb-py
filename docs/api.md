@@ -119,7 +119,7 @@ Return a new [Transaction](#transaction), whose writes are applied together or n
 #### `client.observe()`
 
 ```python
-client.observe(match: Match | str, pattern: str, *, on: EventType | str | None = None, raw: bool = False) -> Observer
+client.observe(match: Match | str, pattern: str, *, on: EventType | str | Iterable[EventType | str] | None = None, resume: Position | None = None, raw: bool = False) -> Observer
 ```
 
 Follow the changes of the keys matching `pattern`, as they happen.
@@ -131,12 +131,15 @@ closing it does not close the observer. Every change made after this method retu
 
 - `match`: How `pattern` selects keys.
 - `pattern`: The pattern, without whitespace.
-- `on`: Receive only the writes (`"set"`) or only the deletions (`"del"`); None for both.
+- `on`: What to receive, one or several of `"set"`, `"del"` and `"expire"`; None for the writes and the deletions.
+- `resume`: The [`position`](#observerposition) of an earlier observer, to also receive the changes made since. The last one it gave comes again.
 - `raw`: Give the stored text exactly, without JSON decoding.
 
 **Raises**
 
 - `InvalidRegexError`: The server refused the regex, or does not know this `match`.
+- `HistoryLostError`: The server no longer has every change since `resume`: observe without it, then read the keys again.
+- `InvalidModeError`: `on` is empty, or the server is too old for `"expire"`, several events or `resume`.
 - `UnknownCommandError`: The server is too old for `observe`.
 
 #### `client.execute_command()`
@@ -946,9 +949,34 @@ Iterating waits for the next change and gives an [`Event`](#zestdbevent). Use it
 the connection on exit, and read it from one thread only.
 
 A lost connection raises ConnectionError (TimeoutError if the server went silent) and ends the
-observer. It never reconnects by itself, as the changes made meanwhile would be missed without
-notice: observe again, then read the keys again. The server also closes the connection after a
+observer. It never reconnects by itself: observe again with `resume=observer.position` to get the
+changes made meanwhile or, if the server no longer has them, observe then read the keys again. The server also closes the connection after a
 `restore`, when the user is deleted or changes password, and when the events are read too slowly.
+
+#### `observer.position`
+
+```python
+observer.position: Position | None
+```
+
+Where to `resume` from after a lost connection: the last change given by the iteration.
+
+It stays readable once the observer is closed. None if the server is too old to resume.
+
+#### `observer.observe()`
+
+```python
+observer.observe(match: Match | str, pattern: str, *, on: EventType | str | Iterable[EventType | str] | None = None, resume: Position | None = None) -> None
+```
+
+Also follow the keys matching `pattern`, on the same connection (64 patterns at most).
+
+A change that several patterns select is received once. The arguments and the exceptions are those of [`client.observe()`](#clientobserve). A refusal by the server leaves the observer as it was. To resume an observer of several patterns, give its `position` to each of them.
+
+**Raises**
+
+- `PayloadTooLargeError`: The observer already has 64 patterns.
+- `ConnectionError`: The observer is closed, or the server is too old and closed the connection.
 
 #### `observer.close()`
 
@@ -1015,7 +1043,8 @@ What happened to a key, in an `Event`.
 | Member | Value | Meaning |
 | --- | --- | --- |
 | `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `jset`, `jdel`, `incr`, `set_by`, a transaction, a script... |
-| `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction. A key that expires gives no event. |
+| `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction. |
+| `EXPIRE` | `"expire"` | The key reached the end of its TTL. Only received when `on` asks for it. |
 
 ### `zestdb.Role`
 
@@ -1105,10 +1134,21 @@ A change of a key, received from `Client.observe()`.
 
 **Attributes**
 
-- `type`: Whether a value was written or the key deleted.
+- `type`: Whether a value was written, or the key deleted or expired.
 - `key`: The key.
-- `value`: The new value, decoded like `get()`; None for a deletion. A stored `null` also gives None: check `type`.
-- `seq`: The sequence number of the write. It grows with gaps, the writes of one transaction share it, and it starts over when the server restarts.
+- `value`: The new value, decoded like `get()`; None for a deletion or an expiry. A stored `null` also gives None: check `type`.
+- `seq`: The sequence number of the change. It grows with gaps, the writes of one transaction share it, and it starts over when the server restarts.
+
+### `zestdb.Position`
+
+Fields: `history_id, seq`
+
+Where an [Observer](#observer) is in the changes of its server, to resume from there. It can be saved and built again: `zestdb.Position(history_id, seq)`.
+
+**Attributes**
+
+- `history_id`: The history the number belongs to: the server draws a new one when it starts and after a `restore`.
+- `seq`: The number of the first change to receive.
 
 ### `zestdb.Info`
 
@@ -1275,7 +1315,7 @@ InsecureConnectionWarning (UserWarning)
 | 103 | `MissingValueError` | `RequestError` | The command needs a value, or `script load` needs the code. |
 | 104 | `MissingPatternError` | `RequestError` | A mode was given without a pattern. |
 | 105 | `MissingArgumentsError` | `RequestError` | Not enough arguments. |
-| 106 | `InvalidModeError` | `RequestError` | `delete_by()` with an invalid mode, or a regex that is invalid, too complex or uses back-references. Also `observe` when what it should report is not `set` or `del`. |
+| 106 | `InvalidModeError` | `RequestError` | `delete_by()` with an invalid mode, or a regex that is invalid, too complex or uses back-references. Also `observe` when `on` is empty, or when the server is too old for `"expire"`, several events or `resume`. |
 | 107 | `InvalidRegexError` | `RequestError` | Invalid mode, or a regex that is invalid, too complex, too slow or uses back-references. |
 | 108 | `InvalidLimitError` | `RequestError` | `lim` is not followed by a whole number, or an option of `keys` / `getby` is unknown. |
 | 109 | `InvalidTtlError` | `RequestError` | The TTL is not a positive integer. |
@@ -1298,6 +1338,7 @@ InsecureConnectionWarning (UserWarning)
 | 211 | `TransactionConflictError` | `DataError` | A `check` of a transaction failed, and nothing was applied. Read the values again and retry. |
 | 212 | `NotJsonError` | `DataError` | `jget`, `jset` or `jdel` on a value that is not JSON. |
 | 213 | `PathNotFoundError` | `DataError` | The pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False. |
+| 214 | `HistoryLostError` | `DataError` | `observe()` cannot `resume`: the server no longer has every change since that position. Observe without `resume`, then read the keys again. |
 | 300 | `AuthenticationError` | `AccessError` | Wrong user or password, or the user is locked out for 60 s after 5 failures from this address. |
 | 301 | `PermissionDeniedError` | `AccessError` | The user's role does not allow this command, or the key is outside the user's `keyPrefix`. |
 | 302 | `SessionRevokedError` | `AccessError` | The user was deleted or its password changed; the connection is closed. |

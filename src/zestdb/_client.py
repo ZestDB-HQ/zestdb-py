@@ -11,7 +11,8 @@ import socket
 import ssl
 import threading
 import warnings
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 
 from . import _errors as errors
@@ -39,6 +40,7 @@ from ._types import (
     EventType,
     Info,
     Match,
+    Position,
     ReloadResult,
     Reply,
     Role,
@@ -111,6 +113,21 @@ def _pattern(
     if match is None or pattern is None:
         raise ValueError("match and pattern go together")
     return f" {Match(match)} {_word(pattern, 'pattern')}"
+
+
+def _observe_command(
+    match: Match | str,
+    pattern: str,
+    on: EventType | str | Iterable[EventType | str] | None,
+    resume: Position | None,
+) -> str:
+    command = f"observe{_pattern(match, pattern)}"
+    if on is not None:
+        kinds = [on] if isinstance(on, str) else on
+        command += " on " + " ".join(EventType(kind) for kind in kinds)
+    if resume is not None:
+        command += f" from {_word(resume.history_id, 'history_id')} {resume.seq}"
+    return command
 
 
 def _limit(limit: int | None) -> str:
@@ -1101,7 +1118,8 @@ class Client(_Commands):
         match: Match | str,
         pattern: str,
         *,
-        on: EventType | str | None = None,
+        on: EventType | str | Iterable[EventType | str] | None = None,
+        resume: Position | None = None,
         raw: bool = False,
     ) -> "Observer":
         """Follow the changes of the keys matching `pattern`, as they happen.
@@ -1112,19 +1130,24 @@ class Client(_Commands):
         Args:
             match: How `pattern` selects keys.
             pattern: The pattern, without whitespace.
-            on: Receive only the writes (`"set"`) or only the deletions (`"del"`); None for both.
+            on: What to receive, one or several of `"set"`, `"del"` and `"expire"`; None for the writes
+                and the deletions.
+            resume: The `position` of an earlier observer, to also receive the changes made since. The
+                last one it gave comes again.
             raw: Give the stored text exactly, without JSON decoding.
 
         Raises:
             InvalidRegexError: The server refused the regex, or does not know this `match`.
+            HistoryLostError: The server no longer has every change since `resume`: observe without
+                it, then read the keys again.
+            InvalidModeError: `on` is empty, or the server is too old for `"expire"`, several events or
+                `resume`.
             UnknownCommandError: The server is too old for `observe`.
         """
-        command = f"observe{_pattern(match, pattern)}"
-        if on is not None:
-            command += f" on {EventType(on)}"
+        command = _observe_command(match, pattern, on, resume)
         if self._closed:
             raise errors.ConnectionError("the client is closed")
-        return Observer(self._dial()[0], command, raw=raw)
+        return Observer(self._dial()[0], command, resume, raw=raw)
 
     def execute_command(self, command: str) -> Reply:
         """Send a raw command, written as the server reads it, and return its reply.
@@ -1301,15 +1324,20 @@ class Observer:
     the connection on exit, and read it from one thread only.
 
     A lost connection raises ConnectionError (TimeoutError if the server went silent) and ends the
-    observer. It never reconnects by itself, as the changes made meanwhile would be missed without
-    notice: observe again, then read the keys again. The server also closes the connection after a
+    observer. It never reconnects by itself: observe again with `resume=observer.position` to get the
+    changes made meanwhile or, if the server no longer has them, observe then read the keys again. The server also closes the connection after a
     `restore`, when the user is deleted or changes password, and when the events are read too slowly.
     """
 
-    def __init__(self, sock: socket.socket, command: str, *, raw: bool) -> None:
+    def __init__(
+        self, sock: socket.socket, command: str, resume: Position | None, *, raw: bool
+    ) -> None:
         self._sock = sock
         self._raw = raw
         self._buf = bytearray()  # received and not read yet
+        # Read by observe() and not given yet, each with the number to resume from once it is given
+        self._ahead: deque[tuple[Event, int]] = deque()
+        self._position: Position | None = None
         self._closed = False
         try:
             sock.sendall(build_frame([command]))
@@ -1319,6 +1347,9 @@ class Observer:
                 raise errors.ProtocolError("incomplete reply to observe")
             if replies[0].code != 0:
                 raise _error(replies[0], command)
+            answer = replies[0].response
+            if isinstance(answer, dict):  # an older server answers nothing
+                self._position = resume or Position(answer["historyId"], answer["nextSeq"])
             sock.settimeout(OBSERVE_TIMEOUT)
         except OSError as exc:
             self.close()
@@ -1326,6 +1357,60 @@ class Observer:
         except BaseException:
             self.close()
             raise
+
+    @property
+    def position(self) -> Position | None:
+        """Where to `resume` from after a lost connection: the last change given by the iteration.
+
+        It stays readable once the observer is closed. None if the server is too old to resume.
+        """
+        return self._position
+
+    def observe(
+        self,
+        match: Match | str,
+        pattern: str,
+        *,
+        on: EventType | str | Iterable[EventType | str] | None = None,
+        resume: Position | None = None,
+    ) -> None:
+        """Also follow the keys matching `pattern`, on the same connection (64 patterns at most).
+
+        A change that several patterns select is received once. The arguments and the exceptions are
+        those of `client.observe()`. A refusal by the server leaves the observer as it was. To resume
+        an observer of several patterns, give its `position` to each of them.
+
+        Raises:
+            PayloadTooLargeError: The observer already has 64 patterns.
+            ConnectionError: The observer is closed, or the server is too old and closed the connection.
+        """
+        command = _observe_command(match, pattern, on, resume)
+        if self._closed:
+            raise errors.ConnectionError("the observer is closed")
+        try:
+            self._sock.sendall(build_frame([command]))
+            while not (line := self._read_line()) or line.startswith(b'{"event"'):
+                if line:
+                    event = parse_event(line, raw=self._raw)
+                    self._ahead.append((event, event.seq))
+            replies = parse_replies(line, 1)
+            if replies is None:
+                raise errors.ProtocolError("incomplete reply to observe")
+        except OSError as exc:
+            self.close()
+            raise _wrap_io_error(exc, "observe failed") from exc
+        except BaseException:
+            self.close()
+            raise
+        if replies[0].code != 0:
+            raise _error(replies[0], command)
+        if resume and self._position:
+            # The changes of the new pattern go back to `resume`: until they come, a cut must not lose them
+            first = resume.seq
+            self._ahead = deque((event, min(seq, first)) for event, seq in self._ahead)
+            self._position = Position(
+                self._position.history_id, min(self._position.seq, first)
+            )
 
     def close(self) -> None:
         """Close the connection. From another thread, it ends the iteration in progress."""
@@ -1347,6 +1432,8 @@ class Observer:
 
     def __next__(self) -> Event:
         while not self._closed:
+            if self._ahead:
+                return self._give(*self._ahead.popleft())
             try:
                 line = self._read_line()
             # ValueError: a TLS socket closed meanwhile
@@ -1358,8 +1445,14 @@ class Observer:
                     raise _wrap_io_error(exc, "observe failed") from exc
                 raise
             if line:  # an empty line is a heartbeat
-                return parse_event(line, raw=self._raw)
+                event = parse_event(line, raw=self._raw)
+                return self._give(event, event.seq)
         raise StopIteration
+
+    def _give(self, event: Event, seq: int) -> Event:
+        if self._position:
+            self._position = Position(self._position.history_id, seq)
+        return event
 
     def _read_line(self) -> bytes:
         searched = 0

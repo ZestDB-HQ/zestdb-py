@@ -57,7 +57,9 @@ class EventType(enum.StrEnum):
     SET = "set"
     """A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `jset`, `jdel`, `incr`, `set_by`, a transaction, a script..."""
     DELETE = "del"
-    """The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction. A key that expires gives no event."""
+    """The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction."""
+    EXPIRE = "expire"
+    """The key reached the end of its TTL. Only received when `on` asks for it."""
 
 
 class Role(enum.StrEnum):
@@ -144,6 +146,7 @@ class ReturnCode(enum.IntEnum):
     TRANSACTION_CONFLICT = 211
     NOT_JSON = 212
     PATH_NOT_FOUND = 213
+    HISTORY_LOST = 214
     AUTH_FAILED = 300
     PERMISSION_DENIED = 301
     SESSION_REVOKED = 302
@@ -202,16 +205,29 @@ class Event:
     """A change of a key, received from `Client.observe()`.
 
     Attributes:
-        type: Whether a value was written or the key deleted.
+        type: Whether a value was written, or the key deleted or expired.
         key: The key.
-        value: The new value, decoded like `get()`; None for a deletion. A stored `null` also gives
-            None: check `type`.
-        seq: The sequence number of the write. It grows with gaps, the writes of one transaction share it, and it starts over when the server restarts.
+        value: The new value, decoded like `get()`; None for a deletion or an expiry. A stored
+            `null` also gives None: check `type`.
+        seq: The sequence number of the change. It grows with gaps, the writes of one transaction share it, and it starts over when the server restarts.
     """
 
     type: EventType
     key: str
     value: Value
+    seq: int
+
+
+@dataclass(frozen=True)
+class Position:
+    """Where an `Observer` is in the changes of its server, to resume from there.
+
+    Attributes:
+        history_id: The history the number belongs to: the server draws a new one when it starts and after a `restore`.
+        seq: The number of the first change to receive.
+    """
+
+    history_id: str
     seq: int
 
 
