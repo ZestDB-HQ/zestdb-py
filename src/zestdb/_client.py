@@ -279,6 +279,9 @@ class _Commands:
             pattern: The pattern, without whitespace.
             limit: Return only the `limit` smallest keys.
             after: Return only the keys that sort after this one: the last key of the previous page.
+
+        Raises:
+            PayloadTooLargeError: The reply would exceed 64 MiB: read it page by page, with `limit` and `after`.
         """
         return self._run(
             f"keys{_pattern(match, pattern, optional=True)}{_limit(limit)}{_after(after)}",
@@ -300,6 +303,9 @@ class _Commands:
             pattern: The pattern, without whitespace.
             limit: Return only the entries of the `limit` smallest keys, sorted.
             after: Return only the keys that sort after this one: the last key of the previous page.
+
+        Raises:
+            PayloadTooLargeError: The reply would exceed 64 MiB: read it page by page, with `limit` and `after`.
         """
         return self._run(
             f"getby{_pattern(match, pattern)}{_limit(limit)}{_after(after)}", _entries
@@ -642,7 +648,7 @@ class _AdminCommands:
         """Create a user.
 
         Args:
-            name: 1 to 64 characters, without `.`, whitespace, quote or backslash.
+            name: 1 to 64 printable ASCII characters, without `.`, space, quote or backslash.
             password: The password. It travels in the command: without TLS, this warns.
             role: The user's role.
             key_prefix: Limit the user to the keys that start with it, such as `app1:`; None for every key.
@@ -854,6 +860,7 @@ class _AdminCommands:
             UnknownConfigParamError: The parameter does not exist.
             InvalidConfigValueError: The value is invalid or out of range.
             ConfigNotReloadableError: The parameter only changes in `config.yaml`, after a restart.
+            WriteFailedError: `config.yaml` could not be written: the change only lasts until the next restart.
         """
         text = ("true" if value else "false") if isinstance(value, bool) else str(value)
         return self._run(
@@ -865,6 +872,7 @@ class _AdminCommands:
 
         Raises:
             ReloadFailedError: The file could not be read; the current configuration is kept.
+            ConfigNotReloadableError: It changes a setting that needs a restart; the current configuration is kept.
         """
         return self._run("reload", _none)
 
@@ -907,6 +915,7 @@ class Admin(_AdminCommands):
     """The admin commands, reached as `client.admin`; they share the client's connection.
 
     They need the admin role: a user without it gets PermissionDeniedError on the first call.
+    If the server cannot write its `config.yaml`, the `user_*` commands change nothing and raise WriteFailedError.
     """
 
 
@@ -1403,7 +1412,8 @@ class Pipeline(_QueuedCommands):
         Raises:
             ZestError: With `raise_on_error`, the first failed command's error; its `results`
                 attribute holds every result, failed commands as exceptions.
-            PayloadTooLargeError: The frame would exceed 64 MiB; nothing is sent.
+            PayloadTooLargeError: The frame would exceed 64 MiB; nothing is sent. It is also the error of the
+                commands that follow 64 MiB of replies: the server does not run them.
             ConnectionError: The connection failed; the commands are not replayed.
         """
         queue, self._queue = self._queue, []

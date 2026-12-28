@@ -92,7 +92,10 @@ class ReplicationRole(enum.StrEnum):
 
 
 class ConfigParam(enum.StrEnum):
-    """Parameters `client.admin.set_config()` can change at runtime; values are the server's names."""
+    """Parameters `client.admin.set_config()` can change at runtime; values are the server's names.
+
+    It also takes `"CacheMemory"` and `"IndexMemory"`, in bytes, which this enum does not have.
+    """
 
     SEG_SIZE = "SegSize"
     MAX_KEY_SIZE = "MaxKeySize"
@@ -109,7 +112,7 @@ class ConfigParam(enum.StrEnum):
 
 
 class ReturnCode(enum.IntEnum):
-    """Every server return code, named after `ResultType::Code`; each non-zero code has its exception."""
+    """The server return codes this client knows, named after `ResultType::Code`; each non-zero one has its exception."""
 
     SUCCESS = 0
     NO_COMMAND = 100
@@ -253,7 +256,8 @@ class Info:
     Attributes:
         keys: Number of keys, counting expired ones until the next compaction drops them.
         disk_bytes: Size of every file of the database folder.
-        cache_hit_ratio: Share of reads served from the cache since startup; None before the first read.
+        cache_hit_ratio: Share of `get` and `get_by` without a cache miss since startup, and only `get`
+            records misses; None before the first read.
         last_archive: The latest archive, or None.
         replication: The replication state, or None when replication is off.
         raw: The server's JSON reply, for fields this client does not expose yet.

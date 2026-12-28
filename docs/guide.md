@@ -211,6 +211,8 @@ while page := client.get_by(Match.PREFIX, "user:", limit=1000, after=after):
 
 A key present from the first page to the last is returned exactly once. With `PREFIX` or no pattern, a page only costs the entries it returns; with the other modes, the server also tests the keys in between, so prefer large pages when few of them match. `after` needs a ZestDB server that has the `delif` command: an older one ignores it in `get_by` and would answer the first page forever.
 
+A reply holds 64 MiB at most. A larger `keys` or `get_by` raises `PayloadTooLargeError`: read a large database this way.
+
 ## Following changes
 
 `observe()` gives each change of the matching keys as it happens. The loop waits for the next one:
@@ -272,6 +274,7 @@ with client.pipeline() as p:
 - `execute()` returns one result per command, converted as the client would. The queue is then empty.
 - By default `execute()` raises the first error, with every result in its `.results` attribute. With `client.pipeline(raise_on_error=False)`, failed commands appear in the list as exceptions instead.
 - Leaving the `with` block without calling `execute()` discards the queue: nothing is sent.
+- The commands that follow 64 MiB of replies are not run, and fail with `PayloadTooLargeError`. Split a pipeline that reads that much.
 
 ## Transactions
 

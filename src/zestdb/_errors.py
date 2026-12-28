@@ -102,7 +102,7 @@ class NoCommandError(RequestError):
 
 
 class UnknownCommandError(RequestError):
-    """101: the command name, or the `script` sub-command, does not exist."""
+    """101: the command, or its sub-command, does not exist."""
 
 
 class MissingKeyError(RequestError):
@@ -122,11 +122,14 @@ class MissingArgumentsError(RequestError):
 
 
 class InvalidModeError(RequestError):
-    """106: the `delby` mode is not one of `Match`, or what `observe` should report is not `set` or `del`."""
+    """106: `delby` with an invalid mode, or a regex that is invalid, too complex or uses back-references.
+
+    Also `observe` when what it should report is not `set` or `del`.
+    """
 
 
 class InvalidRegexError(RequestError):
-    """107: invalid mode, or a regex that is invalid, too complex or uses back-references."""
+    """107: invalid mode, or a regex that is invalid, too complex, too slow or uses back-references."""
 
 
 class InvalidLimitError(RequestError):
@@ -142,9 +145,11 @@ class MalformedBatchError(RequestError):
 
 
 class PayloadTooLargeError(RequestError):
-    """111: the request exceeds 64 MiB (1 MiB before authentication).
+    """111: the request exceeds 64 MiB (1 MiB before authentication), or its reply would.
 
-    The client raises it before sending a request that is too large; the server closes the connection.
+    The client raises it before sending a request that is too large; the server would close the connection.
+    For a reply, read `keys()` and `get_by()` page by page. In a pipeline, the commands that follow 64 MiB
+    of replies are not run, and get it too.
     """
 
 
@@ -153,7 +158,7 @@ class InvalidIncrementError(RequestError):
 
 
 class InvalidValueFormatError(RequestError):
-    """113: a value is not between double quotes, or something follows it."""
+    """113: a value is not between double quotes, something follows it, or the command has too many words."""
 
 
 class InvalidPointerError(RequestError):
@@ -250,11 +255,11 @@ class UserNotFoundError(AccessError):
 
 
 class InvalidUserNameError(AccessError):
-    """307: the user name is empty, too long, or holds a `.`, whitespace, a quote or a backslash."""
+    """307: the user name is empty, too long, or holds a `.`, whitespace, a quote, a backslash or a non-ASCII character."""
 
 
 class InvalidRoleError(AccessError):
-    """308: the role is not `read`, `write`, `admin` or `replica`."""
+    """308: the role is not `read`, `write`, `admin` or `replica`, or one of the last two for a user with a key prefix."""
 
 
 class LastAdminError(AccessError):
@@ -302,7 +307,7 @@ class ReadFailedError(ServerError):
 
 
 class WriteFailedError(ServerError):
-    """502: the value, or a script file, could not be written."""
+    """502: the value, a script file or `config.yaml` could not be written."""
 
 
 class WalWriteFailedError(ServerError):
