@@ -257,7 +257,7 @@ while True:
         time.sleep(1)
 ```
 
-`"expire"`, several events, `resume` and `stream.observe()` need a server later than 0.5.1. An older one refuses the first three with `InvalidModeError`, and closes the connection on the last.
+`"expire"`, several events, `resume` and `stream.observe()` need ZestDB 1.0.0 or later. An older server refuses the first three with `InvalidModeError`, and closes the connection on the last.
 
 The server closes the connection when it stops, after a `restore`, when the user is deleted or its password or key prefix changes, on a `clients_kill()`, and when more than 16 MiB of events wait to be read: keep the loop fast.
 
