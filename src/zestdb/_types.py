@@ -26,8 +26,8 @@ TTL_PERSISTENT: Final = -1
 #: `ttl()` result for a key that does not exist.
 TTL_MISSING: Final = -2
 
-#: A value sent to or read from the server. A non-str value is stored as JSON.
-Value: TypeAlias = str | int | float | bool | dict[str, Any] | list[Any] | None
+#: A value sent to or read from the server. A value that is neither a str nor bytes is stored as JSON.
+Value: TypeAlias = str | bytes | int | float | bool | dict[str, Any] | list[Any] | None
 #: A key: a non-empty str without whitespace.
 Key: TypeAlias = str
 #: A relative duration: whole seconds, or a timedelta rounded up to the next second.
@@ -37,7 +37,7 @@ Timestamp: TypeAlias = int | datetime.datetime
 
 
 class Match(enum.StrEnum):
-    """How a pattern selects keys in `count`, `keys`, `get_by`, `set_by`, `delete_by` and `observe`."""
+    """How a pattern selects keys in `count`, `keys`, `get_by`, `take`, `set_by`, `delete_by` and `observe`."""
 
     EXACT = "eq"
     """The key equals the pattern."""
@@ -55,9 +55,9 @@ class EventType(enum.StrEnum):
     """What happened to a key, in an `Event`."""
 
     SET = "set"
-    """A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `jset`, `jdel`, `incr`, `set_by`, a transaction, a script..."""
+    """A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `jset`, `jdel`, `jincr`, `incr`, `set_by`, a transaction, a script..."""
     DELETE = "del"
-    """The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction."""
+    """The key was deleted, by `delete`, `delete_if`, `getdel`, `take`, `delete_by` or a transaction."""
     EXPIRE = "expire"
     """The key reached the end of its TTL. Only received when `on` asks for it."""
 
@@ -147,6 +147,7 @@ class ReturnCode(enum.IntEnum):
     NOT_JSON = 212
     PATH_NOT_FOUND = 213
     HISTORY_LOST = 214
+    INDEX_NOT_FOUND = 215
     AUTH_FAILED = 300
     PERMISSION_DENIED = 301
     SESSION_REVOKED = 302
@@ -184,9 +185,9 @@ class Reply:
 
     Attributes:
         code: The return code; a plain int when the server sends a code this client does not know.
-        response: The decoded `response` field: a str, or a list or dict for bulk commands.
+        response: The decoded `response` field: a str, bytes for a value that is not UTF-8, or a list or dict for bulk commands.
         affected_rows: The number of entries read or modified.
-        raw_response: The response exactly as the server sent it.
+        raw_response: The response exactly as the server sent it, in base64 for a value that is not UTF-8.
     """
 
     code: ReturnCode | int

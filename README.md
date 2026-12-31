@@ -43,6 +43,7 @@ with zestdb.connect("localhost", username="bob", password="s3cret") as client:
         print("already taken")
 
     users = client.get_by(Match.PREFIX, "user:", limit=100)
+    jobs = client.take(Match.PREFIX, "job:", limit=10)  # read and delete: a shared queue
 
     # Several commands in one round trip
     with client.pipeline() as p:

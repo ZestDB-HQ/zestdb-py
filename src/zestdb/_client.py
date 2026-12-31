@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from . import _errors as errors
 from ._protocol import (
     build_frame,
+    decode_row,
     decode_value,
     encode_value,
     parse_event,
@@ -134,16 +135,39 @@ def _limit(limit: int | None) -> str:
     return "" if limit is None else f" lim {_positive_int(limit, 'limit')}"
 
 
-def _after(key: str | None) -> str:
-    return "" if key is None else f" after {_word(key, 'after')}"
+def _page(
+    between: tuple[str, str] | None,
+    limit: int | None,
+    after: str | None,
+    reverse: bool,
+) -> str:
+    text = ""
+    if between is not None:
+        first, last = between
+        text = f" between {_word(first, 'between')} {_word(last, 'between')}"
+    text += _limit(limit)
+    if after is not None:
+        text += f" after {_word(after, 'after')}"
+    return text + " rev" if reverse else text
 
 
 def _expected(value: Any) -> str:
-    if not isinstance(value, str):
+    if not isinstance(value, (str, bytes)):
         raise TypeError(
-            "expected must be a str: the server compares the stored text byte for byte"
+            "expected must be a str or bytes: the server compares the stored text byte for byte"
         )
-    return quote(value)
+    return quote(encode_value(value))
+
+
+def _json(value: Any) -> str:
+    """Any value as quoted JSON, a str included."""
+    return quote(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+
+
+def _amount(amount: int) -> int:
+    if isinstance(amount, bool) or not isinstance(amount, int):
+        raise TypeError(f"amount must be an int, not {type(amount).__name__}")
+    return amount
 
 
 # --- reply conversions -----------------------------------------------------------------------------
@@ -152,6 +176,17 @@ def _expected(value: Any) -> str:
 def _value(reply: Reply) -> Value:
     response = reply.response
     return cast(Value, decode_value(response) if isinstance(response, str) else response)
+
+
+def _value_or(default: Value, raw: bool) -> Callable[[Reply], Value]:
+    """The value of the reply, or `default` for the codes that the command accepts."""
+
+    def convert(r: Reply) -> Value:
+        if r.code != 0:
+            return default
+        return r.raw_response if raw and not isinstance(r.response, bytes) else _value(r)
+
+    return convert
 
 
 def _int(reply: Reply) -> int:
@@ -183,7 +218,7 @@ def _entries(reply: Reply) -> dict[str, Value]:
     out: dict[str, Value] = {}
     for item in _list(reply):
         for key, value in item.items():
-            out[key] = decode_value(value) if isinstance(value, str) else value
+            out[key] = decode_row(value)
     return out
 
 
@@ -228,20 +263,14 @@ class _Commands:
         """Return the value of `key`.
 
         Stored text that is valid JSON comes back decoded (`"42"` gives 42, an object gives a dict);
-        any other text comes back as a str.
+        any other text comes back as a str, and a value that is not UTF-8 as bytes.
 
         Args:
             key: The key.
             default: Returned when the key does not exist or has expired. A stored `null` also gives None.
             raw: Return the stored text exactly, without JSON decoding.
         """
-
-        def convert(r: Reply) -> Value:
-            if r.code == 200:
-                return default
-            return r.raw_response if raw else _value(r)
-
-        return self._run(f"get {_word(key, 'key')}", convert, (200,))
+        return self._run(f"get {_word(key, 'key')}", _value_or(default, raw), (200,))
 
     def exists(self, key: str) -> bool:
         """Return True if `key` exists and has not expired."""
@@ -250,7 +279,7 @@ class _Commands:
             lambda r: bool(r.response is True or r.response == "true"),
         )
 
-    def check(self, key: str, expected: str | None) -> bool:
+    def check(self, key: str, expected: str | bytes | None) -> bool:
         """Return True if the value of `key` equals `expected`. Changes nothing.
 
         Args:
@@ -258,7 +287,7 @@ class _Commands:
             expected: The stored text, compared byte for byte, or None to check that the key does not exist.
 
         Raises:
-            TypeError: `expected` is neither a str nor None.
+            TypeError: `expected` is not a str, bytes or None.
         """
         what = "absent" if expected is None else _expected(expected)
         return self._run(f"check {_word(key, 'key')} {what}", _found, (200, 207, 208))
@@ -288,6 +317,8 @@ class _Commands:
         *,
         limit: int | None = None,
         after: str | None = None,
+        between: tuple[str, str] | None = None,
+        reverse: bool = False,
     ) -> list[str]:
         """Return the live keys, sorted, or the keys matching `pattern`. Values are not read.
 
@@ -295,37 +326,44 @@ class _Commands:
             match: How `pattern` selects keys. Give both `match` and `pattern`, or neither.
             pattern: The pattern, without whitespace.
             limit: Return only the `limit` smallest keys.
-            after: Return only the keys that sort after this one: the last key of the previous page.
+            after: Return only the keys that sort after this one, or before it with `reverse`: the last key of the previous page.
+            between: Return only the keys from the first one to the second one, both included.
+            reverse: Return the last keys first; with `limit`, the `limit` largest ones.
 
         Raises:
             PayloadTooLargeError: The reply would exceed 64 MiB: read it page by page, with `limit` and `after`.
         """
         return self._run(
-            f"keys{_pattern(match, pattern, optional=True)}{_limit(limit)}{_after(after)}",
+            f"keys{_pattern(match, pattern, optional=True)}{_page(between, limit, after, reverse)}",
             _list,
         )
 
     def get_by(
         self,
-        match: Match | str,
-        pattern: str,
+        match: Match | str | None = None,
+        pattern: str | None = None,
         *,
         limit: int | None = None,
         after: str | None = None,
+        between: tuple[str, str] | None = None,
+        reverse: bool = False,
     ) -> dict[str, Value]:
         """Return the entries whose key matches `pattern`, values decoded like `get()`.
 
         Args:
-            match: How `pattern` selects keys.
+            match: How `pattern` selects keys. Without `match` and `pattern`, give one of the other options.
             pattern: The pattern, without whitespace.
             limit: Return only the entries of the `limit` smallest keys, sorted.
-            after: Return only the keys that sort after this one: the last key of the previous page.
+            after: Return only the keys that sort after this one, or before it with `reverse`: the last key of the previous page.
+            between: Return only the keys from the first one to the second one, both included.
+            reverse: Return the last keys first; with `limit`, the `limit` largest ones.
 
         Raises:
             PayloadTooLargeError: The reply would exceed 64 MiB: read it page by page, with `limit` and `after`.
         """
         return self._run(
-            f"getby{_pattern(match, pattern)}{_limit(limit)}{_after(after)}", _entries
+            f"getby{_pattern(match, pattern, optional=True)}{_page(between, limit, after, reverse)}",
+            _entries,
         )
 
     def jget(
@@ -343,14 +381,44 @@ class _Commands:
             InvalidPointerError: `pointer` does not start with `/`, or has a `~` not followed by `0` or `1`.
             NotJsonError: The value of `key` is not JSON.
         """
-
-        def convert(r: Reply) -> Value:
-            if r.code != 0:
-                return default
-            return r.raw_response if raw else _value(r)
-
         return self._run(
-            f"jget {_word(key, 'key')} {quote(pointer)}", convert, (200, 213)
+            f"jget {_word(key, 'key')} {quote(pointer)}",
+            _value_or(default, raw),
+            (200, 213),
+        )
+
+    def jfind(
+        self,
+        prefix: str,
+        pointer: str,
+        value: Value,
+        *,
+        limit: int | None = None,
+        after: str | None = None,
+        between: tuple[str, str] | None = None,
+        reverse: bool = False,
+    ) -> dict[str, Value]:
+        """Return the entries whose JSON holds `value` at `pointer`, sorted by key, without reading the others.
+
+        The server needs an index: an entry of its `JsonIndexes` with this `prefix` and this `pointer`.
+
+        Args:
+            prefix: The prefix of the index: only the keys that start with it are found.
+            pointer: The JSON Pointer of the index, such as `/address/city`.
+            value: A str, a number, a bool or None. Like in `jset()`, `"42"` is a text; 1 and 1.0 are different numbers.
+            limit: Return only the entries of the `limit` smallest keys.
+            after: Return only the keys that sort after this one, or before it with `reverse`.
+            between: Return only the keys from the first one to the second one, both included.
+            reverse: Return the last keys first.
+
+        Raises:
+            IndexNotFoundError: The server has no such index.
+            PayloadTooLargeError: The reply would exceed 64 MiB: read it page by page, with `limit` and `after`.
+        """
+        return self._run(
+            f"jfind {_word(prefix, 'prefix')} {quote(pointer)} {_json(value)}"
+            f"{_page(between, limit, after, reverse)}",
+            _entries,
         )
 
     def info(self) -> Info:
@@ -373,7 +441,7 @@ class _Commands:
     ) -> None:
         """Store `value` under `key`, replacing any previous value and TTL.
 
-        A str is stored as is; any other value as JSON.
+        A str is stored as is, and bytes too; any other value as JSON.
 
         Args:
             key: The key.
@@ -383,7 +451,6 @@ class _Commands:
 
         Raises:
             ValueError: Both `ttl` and `expire_at` are given.
-            EmptyValueError: `value` is the empty string.
         """
         key = _word(key, "key")
         data = quote(encode_value(value))
@@ -413,7 +480,7 @@ class _Commands:
             (207,),
         )
 
-    def cas(self, key: str, expected: str, new: Value) -> bool:
+    def cas(self, key: str, expected: str | bytes, new: Value) -> bool:
         """Replace the value of `key` with `new` only if it currently equals `expected`.
 
         The TTL is kept.
@@ -427,7 +494,7 @@ class _Commands:
             True if the value was replaced, False if it differed.
 
         Raises:
-            TypeError: `expected` is not a str.
+            TypeError: `expected` is neither a str nor bytes.
         """
         command = (
             f"cas {_word(key, 'key')} {_expected(expected)} {quote(encode_value(new))}"
@@ -443,7 +510,7 @@ class _Commands:
             NotAnIntegerError: The stored value is not a 64-bit integer.
             IntegerOverflowError: The result would leave the 64-bit integer range.
         """
-        return self._run(f"incr {_word(key, 'key')} {self._amount(amount)}", _int)
+        return self._run(f"incr {_word(key, 'key')} {_amount(amount)}", _int)
 
     def decr(self, key: str, amount: int = 1) -> int:
         """Atomically subtract `amount` from the integer stored at `key` and return the result.
@@ -454,19 +521,13 @@ class _Commands:
             NotAnIntegerError: The stored value is not a 64-bit integer.
             IntegerOverflowError: The result would leave the 64-bit integer range.
         """
-        return self._run(f"decr {_word(key, 'key')} {self._amount(amount)}", _int)
-
-    @staticmethod
-    def _amount(amount: int) -> int:
-        if isinstance(amount, bool) or not isinstance(amount, int):
-            raise TypeError(f"amount must be an int, not {type(amount).__name__}")
-        return amount
+        return self._run(f"decr {_word(key, 'key')} {_amount(amount)}", _int)
 
     def delete(self, key: str) -> bool:
         """Delete `key`. Return True if it existed."""
         return self._run(f"del {_word(key, 'key')}", _found, (200,))
 
-    def delete_if(self, key: str, expected: str) -> bool:
+    def delete_if(self, key: str, expected: str | bytes) -> bool:
         """Delete `key` only if its value currently equals `expected`.
 
         Args:
@@ -477,7 +538,7 @@ class _Commands:
             True if the key was deleted, False if its value differed or it did not exist.
 
         Raises:
-            TypeError: `expected` is not a str.
+            TypeError: `expected` is neither a str nor bytes.
         """
         return self._run(
             f"delif {_word(key, 'key')} {_expected(expected)}", _found, (200, 208)
@@ -491,13 +552,59 @@ class _Commands:
             default: Returned when the key does not exist or has expired. A stored `null` also gives None.
             raw: Return the stored text exactly, without JSON decoding.
         """
+        return self._run(f"getdel {_word(key, 'key')}", _value_or(default, raw), (200,))
 
-        def convert(r: Reply) -> Value:
-            if r.code == 200:
-                return default
-            return r.raw_response if raw else _value(r)
+    def getex(
+        self, key: str, seconds: Duration, default: Value = None, *, raw: bool = False
+    ) -> Value:
+        """Return the value of `key` and make it expire after `seconds`: a session that lasts as long as it is used.
 
-        return self._run(f"getdel {_word(key, 'key')}", convert, (200,))
+        Needs the write role.
+
+        Args:
+            key: The key.
+            seconds: The new TTL, which replaces the current one.
+            default: Returned when the key does not exist or has expired. A stored `null` also gives None.
+            raw: Return the stored text exactly, without JSON decoding.
+        """
+        return self._run(
+            f"getex {_word(key, 'key')} {_seconds(seconds)}",
+            _value_or(default, raw),
+            (200,),
+        )
+
+    def take(
+        self,
+        match: Match | str | None = None,
+        pattern: str | None = None,
+        *,
+        limit: int = 1,
+        after: str | None = None,
+        between: tuple[str, str] | None = None,
+        reverse: bool = False,
+    ) -> dict[str, Value]:
+        """Delete the first keys matching `pattern` and return their entries, sorted: two clients never get the same key.
+
+        An empty dict means that no key is left. The entries are lost if the reply never arrives.
+
+        Args:
+            match: How `pattern` selects keys. Without `match` and `pattern`, give one of the other options.
+            pattern: The pattern, without whitespace.
+            limit: Take up to `limit` keys, together.
+            after: Take only the keys that sort after this one, or before it with `reverse`.
+            between: Take only the keys from the first one to the second one, both included.
+            reverse: Take the last keys, the last one first.
+
+        Raises:
+            ReadFailedError: A value is damaged on the server's disk: nothing was deleted, and `response` holds its key.
+            ScriptingError: An `after` trigger failed: the keys are deleted, and `response` holds their entries.
+            PayloadTooLargeError: The reply would exceed 64 MiB: nothing was deleted.
+        """
+        return self._run(
+            f"take{_pattern(match, pattern, optional=True)}"
+            f"{_page(between, _positive_int(limit, 'limit'), after, reverse)}",
+            _entries,
+        )
 
     def getset(
         self, key: str, value: Value, default: Value = None, *, raw: bool = False
@@ -507,20 +614,13 @@ class _Commands:
         Args:
             key: The key.
             value: The new value, converted like in `set()`.
-            default: Returned when the key did not exist. A stored `null` also gives None.
+            default: Returned when the key did not exist, or held an empty value. A stored `null` also gives None.
             raw: Return the replaced text exactly, without JSON decoding.
-
-        Raises:
-            EmptyValueError: `value` is the empty string.
         """
-
-        def convert(r: Reply) -> Value:
-            if not r.raw_response:  # the server never stores an empty value
-                return default
-            return r.raw_response if raw else _value(r)
-
+        convert = _value_or(default, raw)
         return self._run(
-            f"getset {_word(key, 'key')} {quote(encode_value(value))}", convert
+            f"getset {_word(key, 'key')} {quote(encode_value(value))}",
+            lambda r: convert(r) if r.raw_response else default,
         )
 
     def jset(self, key: str, pointer: str, value: Value) -> bool:
@@ -538,9 +638,8 @@ class _Commands:
             InvalidPointerError: `pointer` does not start with `/`, or has a `~` not followed by `0` or `1`.
             NotJsonError: The value of `key` is not JSON.
         """
-        data = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
         return self._run(
-            f"jset {_word(key, 'key')} {quote(pointer)} {quote(data)}",
+            f"jset {_word(key, 'key')} {quote(pointer)} {_json(value)}",
             _found,
             (200, 213),
         )
@@ -561,6 +660,27 @@ class _Commands:
         """
         return self._run(
             f"jdel {_word(key, 'key')} {quote(pointer)}", _found, (200, 213)
+        )
+
+    def jincr(self, key: str, pointer: str, amount: int = 1) -> int:
+        """Atomically add `amount` to an integer of the JSON value of `key` and return the result.
+
+        A missing field counts as 0. The rest and the TTL are kept.
+
+        Args:
+            key: The key.
+            pointer: A JSON Pointer, such as `/visits`.
+            amount: The increment, which may be negative.
+
+        Raises:
+            KeyNotFoundError: The key does not exist.
+            PathNotFoundError: The parent of that field does not exist.
+            NotAnIntegerError: The field is not a 64-bit integer.
+            IntegerOverflowError: The result would leave the 64-bit integer range.
+            NotJsonError: The value of `key` is not JSON.
+        """
+        return self._run(
+            f"jincr {_word(key, 'key')} {quote(pointer)} {_amount(amount)}", _int
         )
 
     def expire(self, key: str, seconds: Duration) -> bool:
@@ -943,7 +1063,7 @@ if TYPE_CHECKING:
 
         def get(self, key: str, default: Value = None, *, raw: bool = False) -> Self: ...
         def exists(self, key: str) -> Self: ...
-        def check(self, key: str, expected: str | None) -> Self: ...
+        def check(self, key: str, expected: str | bytes | None) -> Self: ...
         def ttl(self, key: str) -> Self: ...
         def count(self, match: Match | str | None = None, pattern: str | None = None) -> Self: ...
         def keys(
@@ -953,9 +1073,29 @@ if TYPE_CHECKING:
             *,
             limit: int | None = None,
             after: str | None = None,
+            between: tuple[str, str] | None = None,
+            reverse: bool = False,
         ) -> Self: ...
         def get_by(
-            self, match: Match | str, pattern: str, *, limit: int | None = None, after: str | None = None
+            self,
+            match: Match | str | None = None,
+            pattern: str | None = None,
+            *,
+            limit: int | None = None,
+            after: str | None = None,
+            between: tuple[str, str] | None = None,
+            reverse: bool = False,
+        ) -> Self: ...
+        def jfind(
+            self,
+            prefix: str,
+            pointer: str,
+            value: Value,
+            *,
+            limit: int | None = None,
+            after: str | None = None,
+            between: tuple[str, str] | None = None,
+            reverse: bool = False,
         ) -> Self: ...
         def jget(self, key: str, pointer: str, default: Value = None, *, raw: bool = False) -> Self: ...
         def info(self) -> Self: ...
@@ -964,15 +1104,29 @@ if TYPE_CHECKING:
             self, key: str, value: Value, *, ttl: Duration | None = None, expire_at: Timestamp | None = None
         ) -> Self: ...
         def setnx(self, key: str, value: Value, *, ttl: Duration | None = None) -> Self: ...
-        def cas(self, key: str, expected: str, new: Value) -> Self: ...
+        def cas(self, key: str, expected: str | bytes, new: Value) -> Self: ...
         def incr(self, key: str, amount: int = 1) -> Self: ...
         def decr(self, key: str, amount: int = 1) -> Self: ...
         def delete(self, key: str) -> Self: ...
-        def delete_if(self, key: str, expected: str) -> Self: ...
+        def delete_if(self, key: str, expected: str | bytes) -> Self: ...
         def getdel(self, key: str, default: Value = None, *, raw: bool = False) -> Self: ...
+        def getex(
+            self, key: str, seconds: Duration, default: Value = None, *, raw: bool = False
+        ) -> Self: ...
+        def take(
+            self,
+            match: Match | str | None = None,
+            pattern: str | None = None,
+            *,
+            limit: int = 1,
+            after: str | None = None,
+            between: tuple[str, str] | None = None,
+            reverse: bool = False,
+        ) -> Self: ...
         def getset(self, key: str, value: Value, default: Value = None, *, raw: bool = False) -> Self: ...
         def jset(self, key: str, pointer: str, value: Value) -> Self: ...
         def jdel(self, key: str, pointer: str) -> Self: ...
+        def jincr(self, key: str, pointer: str, amount: int = 1) -> Self: ...
         def expire(self, key: str, seconds: Duration) -> Self: ...
         def expireat(self, key: str, when: Timestamp) -> Self: ...
         def persist(self, key: str) -> Self: ...
@@ -1555,7 +1709,7 @@ class Transaction:
         self._client = client
         self._commands = Pipeline(client)
 
-    def check(self, key: str, expected: str | None) -> Self:
+    def check(self, key: str, expected: str | bytes | None) -> Self:
         """Apply the transaction only if the value of `key` equals `expected`.
 
         Args:
@@ -1594,6 +1748,68 @@ class Transaction:
         self._commands.getdel(key, default, raw=raw)
         return self
 
+    def setnx(self, key: str, value: Value, *, ttl: Duration | None = None) -> Self:
+        """Queue a `setnx()`. An existing key stops the transaction."""
+        self._commands.setnx(key, value, ttl=ttl)
+        return self
+
+    def cas(self, key: str, expected: str | bytes, new: Value) -> Self:
+        """Queue a `cas()`. Another value stops the transaction."""
+        self._commands.cas(key, expected, new)
+        return self
+
+    def delete_if(self, key: str, expected: str | bytes) -> Self:
+        """Queue a `delete_if()`. A missing key or another value stops the transaction."""
+        self._commands.delete_if(key, expected)
+        return self
+
+    def incr(self, key: str, amount: int = 1) -> Self:
+        """Queue an `incr()`."""
+        self._commands.incr(key, amount)
+        return self
+
+    def decr(self, key: str, amount: int = 1) -> Self:
+        """Queue a `decr()`."""
+        self._commands.decr(key, amount)
+        return self
+
+    def jset(self, key: str, pointer: str, value: Value) -> Self:
+        """Queue a `jset()`. A missing key or parent stops the transaction."""
+        self._commands.jset(key, pointer, value)
+        return self
+
+    def jdel(self, key: str, pointer: str) -> Self:
+        """Queue a `jdel()`. A missing key or part stops the transaction."""
+        self._commands.jdel(key, pointer)
+        return self
+
+    def jincr(self, key: str, pointer: str, amount: int = 1) -> Self:
+        """Queue a `jincr()`. A missing key or parent stops the transaction."""
+        self._commands.jincr(key, pointer, amount)
+        return self
+
+    def getex(
+        self, key: str, seconds: Duration, default: Value = None, *, raw: bool = False
+    ) -> Self:
+        """Queue a `getex()`. A missing key does not stop the transaction."""
+        self._commands.getex(key, seconds, default, raw=raw)
+        return self
+
+    def expire(self, key: str, seconds: Duration) -> Self:
+        """Queue an `expire()`. A missing key does not stop the transaction."""
+        self._commands.expire(key, seconds)
+        return self
+
+    def expireat(self, key: str, when: Timestamp) -> Self:
+        """Queue an `expireat()`. A missing key does not stop the transaction."""
+        self._commands.expireat(key, when)
+        return self
+
+    def persist(self, key: str) -> Self:
+        """Queue a `persist()`. A missing key does not stop the transaction."""
+        self._commands.persist(key)
+        return self
+
     def execute(self) -> list[Any]:
         """Send the transaction and return one result per command, in order, once it is applied.
 
@@ -1602,7 +1818,7 @@ class Transaction:
         error is in the list, as an exception: the transaction stays applied.
 
         Raises:
-            TransactionConflictError: A `check` failed, and nothing was applied: read the values again and retry.
+            TransactionConflictError: A `check`, `setnx`, `cas` or `delete_if` failed, and nothing was applied: read the values again and retry.
             WalWriteFailedError: The transaction was applied but may be lost if the server crashes.
             ZestError: The server refused a command, the error's `command`, and nothing was applied.
             ConnectionError: The connection failed: the transaction was applied entirely, or not at all.

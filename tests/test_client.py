@@ -11,7 +11,7 @@ import pytest
 from conftest import PASSWORD, USER, reply
 
 import zestdb
-from zestdb._protocol import build_frame, decode_value, parse_replies
+from zestdb._protocol import build_frame, decode_value, parse_event, parse_replies
 
 # --- protocol ----------------------------------------------------------------------------------------
 
@@ -288,6 +288,68 @@ def test_page_and_lock_options_build_the_right_command(client, server):
         client.setnx("lock", "me", ttl=0)
 
 
+def test_take_and_jfind(client, server):
+    rows = '[{"job:2":"b"},{"job:1":"{\\"n\\":1}"},{"job:0":{"base64":"/wA="}}]'
+    server.handle = lambda command: reply(0, rows, 3)
+    entries = {"job:2": "b", "job:1": {"n": 1}, "job:0": b"\xff\x00"}
+    prefix = zestdb.Match.PREFIX
+    assert list(client.take(prefix, "job:").items()) == list(entries.items())
+    assert client.jfind("job:", "/first name", 'B"ob') == entries
+    client.take(limit=3, after="c", between=("a", "z"), reverse=True)
+    client.jfind("job:", "/n", 1, limit=2, after="job:1", reverse=True)
+    client.get_by(between=("a", "b"))
+    client.keys(prefix, "a", between=("a", "b"), reverse=True)
+    assert server.commands == [
+        "take sw job: lim 1",
+        'jfind job: "/first name" "\\"B\\\\\\"ob\\""',
+        "take between a z lim 3 after c rev",
+        'jfind job: "/n" "1" lim 2 after job:1 rev',
+        "getby between a b",
+        "keys sw a between a b rev",
+    ]
+    with pytest.raises(ValueError):
+        client.keys(between=("a", "b c"))
+    with pytest.raises(ValueError):
+        client.take(prefix, "job:", limit=0)
+
+
+def test_take_gives_the_entries_when_a_trigger_fails(client, server):
+    server.handle = lambda command: reply(600, '[{"job:1":"a"}]', 1)
+    with pytest.raises(zestdb.ScriptError) as info:
+        client.take(zestdb.Match.PREFIX, "job:")
+    assert info.value.response == [{"job:1": "a"}]
+
+
+def test_getex_and_jincr(client, server):
+    answers = iter([reply(0, "7", 1), reply(200), reply(0, "3", 1), reply(213)])
+    server.handle = lambda command: next(answers)
+    assert client.getex("s", datetime.timedelta(minutes=1), raw=True) == "7"
+    assert client.getex("s", 60, "?") == "?"
+    assert client.jincr("u", "/visits") == 3
+    with pytest.raises(zestdb.PathNotFoundError):
+        client.jincr("u", "/a/b", -5)
+    assert server.commands == [
+        "getex s 60",
+        "getex s 60",
+        'jincr u "/visits" 1',
+        'jincr u "/a/b" -5',
+    ]
+    assert zestdb.error_for_code(215) is zestdb.IndexNotFoundError
+
+
+def test_values_that_are_not_utf8(client, server):
+    server.handle = lambda command: '{"affectedRows":1,"code":0,"response":"/yJh","encoding":"base64"}'
+    assert client.get("k") == client.get("k", raw=True) == b'\xff"a'
+    assert client.getset("k", b"") == b'\xff"a'
+    line = b'{"event":"set","key":"k","value":{"base64":"/yJh"},"seq":1}'
+    assert parse_event(line, raw=False).value == parse_event(line, raw=True).value == b'\xff"a'
+    p = client.pipeline().set("k", b'\xff"a').cas("k", b"\xff", "\u00e9").set("k", "\u00e9".encode())
+    sent = [command for command, _, _ in p._queue]
+    assert build_frame(sent[:1])[8:] == b'set k "\xff\\"a"'
+    assert build_frame(sent[1:2])[8:] == b'cas k "\xff" "\xc3\xa9"'
+    assert sent[2] == 'set k "\u00e9"'
+
+
 def test_ttl_forms_build_the_right_command(client, server):
     client.set("a", "1", ttl=datetime.timedelta(seconds=1.2))
     when = datetime.datetime(2030, 1, 1, tzinfo=datetime.UTC)
@@ -384,6 +446,18 @@ def test_transaction_refused_by_the_server(client):
         t.execute()
     assert info.value.command == 'set b ""'
     assert client.get("a") is None
+
+
+def test_transaction_accepts_every_write_of_one_key(client):
+    transaction, pipeline = client.transaction(), client.pipeline()
+    for queue in (transaction, pipeline):
+        queue.setnx("a", "1", ttl=5).cas("a", "1", "2").delete_if("a", "2")
+        queue.incr("n", 2).decr("n").getex("n", 9, raw=True)
+        queue.jset("j", "/a", 1).jincr("j", "/a", -1).jdel("j", "/a")
+        queue.expire("n", 5).expireat("n", 1).persist("n")
+    commands = [command for command, _, _ in transaction._commands._queue]
+    assert commands == [command for command, _, _ in pipeline._queue]
+    assert len(transaction) == 12
 
 
 def test_transaction_left_unexecuted_is_discarded(client, server):

@@ -72,7 +72,10 @@ client.delete("user:1")              # True: the key existed
 - A `str` value is stored as is. Any other value (`dict`, `list`, `int`, `float`, `bool`, `None`) is stored as JSON.
 - On reading, stored text that is valid JSON comes back decoded, and any other text comes back as a `str`. So `set("n", "42")` then `get("n")` gives `42`, an `int`.
 - `get(key, raw=True)` returns the stored text exactly, without decoding. Use it when the difference matters: a stored `"null"` otherwise reads as `None`, like a missing key.
-- An empty string is refused with `EmptyValueError`.
+- `bytes` are stored as is too. A value that is not UTF-8 comes back as `bytes`; bytes that are valid UTF-8 come back as a text.
+- A value may be empty.
+
+Bytes and empty values need a ZestDB server that has the `take` command. An older one refuses an empty value with `EmptyValueError`, and cannot give back a value that is not UTF-8.
 
 ## JSON fields
 
@@ -85,16 +88,36 @@ client.jget("user:1", "/address/city")            # 'Paris'
 client.jset("user:1", "/address/city", "Lyon")    # True: replaced
 client.jset("user:1", "/age", 42)                 # True: added
 client.jset("user:1", "/tags/-", "b")             # True: appended
+client.jincr("user:1", "/visits")                 # 1: a missing field counts as 0
 client.jdel("user:1", "/name")                    # True: deleted
 client.jget("user:1", "/name", "?")               # '?'
 ```
 
 - The path is a [JSON Pointer](https://datatracker.ietf.org/doc/html/rfc6901): `/` before each field name or array index. In a name, write `~1` for `/` and `~0` for `~`.
-- `jset` only creates the last part of the path. It returns `False` if the key or the parent does not exist, and `jdel` if there is nothing to delete.
+- `jset` only creates the last part of the path. It returns `False` if the key or the parent does not exist, and `jdel` if there is nothing to delete; `jincr` raises `KeyNotFoundError` or `PathNotFoundError`.
 - Clients that change different fields of a key at the same time lose nothing.
 - `NotJsonError` means that the stored value is not JSON.
 
-They need a ZestDB server that has the `jget` command.
+They need a ZestDB server that has the `jget` command, and `jincr` one that has the `jincr` command.
+
+### Finding keys by a field
+
+`jfind` returns the entries whose JSON holds a value, without reading the others. The server needs an index on that field, declared in its [`JsonIndexes`](https://github.com/ZestDB-HQ/ZestDB/blob/main/docs/configuration.md#json-indexes) with a key prefix and a pointer:
+
+```yaml
+JsonIndexes:
+  - { prefix: "user:", pointer: /address/city }
+  - { prefix: "user:", pointer: /age }
+```
+
+```python
+client.jfind("user:", "/address/city", "Paris")    # {'user:1': {...}, 'user:8': {...}}
+client.jfind("user:", "/age", 42, limit=100)       # the first 100
+```
+
+- Give the prefix and the pointer of the index: any other pair raises `IndexNotFoundError`.
+- A string, a number, a boolean or `None` can be found, not an object nor an array. `"42"` is a text and `42` a number.
+- It takes the same options as `get_by`: see [ranges and reverse order](#ranges-and-reverse-order) and [reading page by page](#reading-page-by-page).
 
 ## Expiration
 
@@ -108,6 +131,12 @@ client.set("promo", "on", expire_at=datetime.datetime(2027, 1, 1, tzinfo=datetim
 client.ttl("session:42")    # seconds left, rounded up
 client.expire("user:1", 60) # False if the key does not exist
 client.persist("user:1")    # remove the TTL
+```
+
+`getex` reads a value and restarts its TTL at once, for a session that lasts as long as it is used. It needs a ZestDB server that has the `getex` command:
+
+```python
+client.getex("session:42", 3600)   # 'token', None if the session has expired
 ```
 
 `ttl()` returns `zestdb.TTL_PERSISTENT` (-1) for a key without a TTL and `zestdb.TTL_MISSING` (-2) for a missing key. Durations are whole seconds or a `timedelta` rounded up; absolute dates are milliseconds since the epoch or a timezone-aware `datetime`.
@@ -128,7 +157,7 @@ client.cas("balance", "100", "80")  # True: replaced
 client.cas("balance", "100", "60")  # False: the value is now "80"
 ```
 
-`cas` compares the stored text byte for byte, so `expected` must be a `str`. `incr` and `decr` keep the key's TTL.
+`cas` compares the stored text byte for byte, so `expected` must be a `str` or `bytes`. `incr` and `decr` keep the key's TTL.
 
 ### Checking a value
 
@@ -141,7 +170,7 @@ client.check("balance", None)   # True if the key does not exist
 
 It only tells what was true when it ran: another client can change the key right after. To write only if a value has not changed, use `cas`, which compares and writes at once, or a [transaction](#transactions). `check` needs a ZestDB server that has the `check` command.
 
-### One-time tokens and simple queues
+### One-time tokens and queues
 
 `getdel` reads and deletes a key at once, so only one client gets the value. `getset` stores a value and returns the one it replaced:
 
@@ -153,7 +182,25 @@ client.getdel("token:8f3a")         # None
 client.getset("config", "v2")       # the previous value, None if there was none
 ```
 
-A value is gone once `getdel` has returned it: if the client crashes before using it, or the connection drops before the reply arrives, it is lost. Both need a ZestDB server that has the `getdel` command.
+Both need a ZestDB server that has the `getdel` command.
+
+`take` does the same for the first keys of a pattern, which makes a queue shared by several workers:
+
+```python
+from zestdb import Match
+
+client.set("job:0001", {"photo": "a.png"})
+
+while jobs := client.take(Match.PREFIX, "job:", limit=10):    # up to 10 jobs, 1 without limit
+    for key, job in jobs.items():
+        ...
+```
+
+- Two workers never get the same job, and an empty answer means that there is none left.
+- The jobs come in the byte order of their keys: write the numbers with a fixed width, since `job:10` is before `job:9`.
+- `take` needs a ZestDB server that has the `take` command.
+
+A value is gone once `getdel` or `take` has returned it: if the client crashes before using it, or the connection drops before the reply arrives, it is lost. If an `after` trigger of the server fails, `take` raises its error, whose `response` holds the entries already deleted.
 
 ### Locks
 
@@ -174,7 +221,7 @@ The lock expires on its own if its holder crashes. Past the TTL another client c
 
 ## Pattern commands
 
-`count`, `keys`, `get_by`, `set_by` and `delete_by` select keys with a `zestdb.Match` rule and a pattern (which cannot hold whitespace):
+`count`, `keys`, `get_by`, `take`, `set_by` and `delete_by` select keys with a `zestdb.Match` rule and a pattern (which cannot hold whitespace):
 
 | Match | Selects keys that |
 | --- | --- |
@@ -197,9 +244,21 @@ client.delete_by(Match.REGEX, r"^tmp:[0-9]+$")    # how many keys were deleted
 
 `Match.EXACT` needs a server that has the `eq` mode (the same versions as `observe`).
 
+### Ranges and reverse order
+
+`keys`, `get_by`, `take` and `jfind` also take `between`, for the keys from one to another (both included, in byte order), and `reverse`, for the last keys first:
+
+```python
+client.get_by(Match.PREFIX, "temp:kitchen:", reverse=True, limit=10)                       # the last 10 values
+client.get_by(between=("temp:kitchen:2026-11-01", "temp:kitchen:2026-11-02"))              # one day
+client.keys(Match.PREFIX, "log:", between=("log:2026-11", "log:2026-12"), reverse=True)    # with a pattern too
+```
+
+The upper bound is a key, not a prefix: `log:2026-11-02T08:00` sorts after `log:2026-11-02`. Both options need a ZestDB server that has the `take` command.
+
 ### Reading page by page
 
-`keys` and `get_by` return the smallest keys first when they have a `limit`. Give the last key of a page as `after` to get the next one, until a page is empty:
+`keys` and `get_by` return the smallest keys first when they have a `limit`. Give the last key of a page as `after` to get the next one, until a page is empty (with `reverse`, the pages go from the last key to the first):
 
 ```python
 after = None
@@ -211,7 +270,7 @@ while page := client.get_by(Match.PREFIX, "user:", limit=1000, after=after):
 
 A key present from the first page to the last is returned exactly once. With `PREFIX` or no pattern, a page only costs the entries it returns; with the other modes, the server also tests the keys in between, so prefer large pages when few of them match. `after` needs a ZestDB server that has the `delif` command: an older one ignores it in `get_by` and would answer the first page forever.
 
-A reply holds 64 MiB at most. A larger `keys` or `get_by` raises `PayloadTooLargeError`: read a large database this way.
+A reply holds 64 MiB at most. A larger `keys`, `get_by` or `jfind` raises `PayloadTooLargeError`: read a large database this way.
 
 ## Following changes
 
@@ -228,7 +287,7 @@ with client.observe(Match.PREFIX, "sensor:") as stream:
             print(event.key, "deleted")
 ```
 
-`on` chooses the events: `"set"`, `"del"`, `"expire"`, or a list of them. Without it, the loop receives the writes and the deletions, so ask for the keys that reach the end of their TTL with `on=["set", "del", "expire"]`. The `read` role is enough, and a user limited to a key prefix only receives the changes of its own keys. The commands `expire` and `persist` give no event.
+`on` chooses the events: `"set"`, `"del"`, `"expire"`, or a list of them. Without it, the loop receives the writes and the deletions, so ask for the keys that reach the end of their TTL with `on=["set", "del", "expire"]`. The `read` role is enough, and a user limited to a key prefix only receives the changes of its own keys. The commands `expire`, `persist` and `getex` give no event.
 
 Each observer has its own connection, so `client` stays usable inside the loop; it counts in the server's `MaxConnections`. `stream.close()`, even from another thread, ends the loop. To follow several patterns on one connection, add them with `stream.observe(Match.PREFIX, "alarm:")`, from the thread of the loop.
 
@@ -304,13 +363,14 @@ def transfer(client, source, target, amount):
                 continue                # another client changed one of them: read again
 ```
 
-- It accepts `check`, `set`, `getset`, `delete` and `getdel`. They run in order, and each one sees the changes of the ones before it.
+- It accepts `check` and every command that writes one key: `set`, `setnx`, `cas`, `getset`, `incr`, `decr`, `jset`, `jdel`, `jincr`, `expire`, `expireat`, `persist`, `getex`, `delete`, `getdel` and `delete_if`. They run in order, and each one sees the changes of the ones before it.
+- A `setnx`, a `cas` or a `delete_if` that is refused stops the transaction with `TransactionConflictError`, like a `check`. A `jset`, a `jdel` or a `jincr` of a missing key stops it with `KeyNotFoundError`. The other commands accept a missing key.
 - `check` compares the stored text: read it with `raw=True`. `check(key, None)`, which is also what `get` gives for a missing key, requires that the key does not exist.
 - `execute()` returns one result per command, converted as the client would. If it raises a server error, nothing was applied, except with `WalWriteFailedError`; the error's `command` is the one that stopped the transaction.
-- Nothing is locked between your reads and `execute()`, so a client that crashes blocks nobody. If many clients change the same key, they retry often: for a counter, use `incr`.
+- Nothing is locked between your reads and `execute()`, so a client that crashes blocks nobody. If many clients change the same key, they retry often: for a counter, use `incr`, alone or in the transaction, instead of a `check` and a `set`.
 - A transaction counts for as many commands as it holds in the user's rate limit: one with more commands than the user's `burst` is always refused.
 
-It needs a ZestDB server that has the `multi` command.
+It needs a ZestDB server that has the `multi` command. One that does not have `take` only accepts `check`, `set`, `getset`, `delete` and `getdel`, and refuses the others with `UnknownCommandError`.
 
 ## Administration
 
@@ -373,7 +433,7 @@ except zestdb.ZestError as e:
 | `ServerError` | 5xx | `WriteFailedError`, `ArchiveFailedError` |
 | `ScriptingError` | 6xx | `ScriptError`, `FunctionNotFoundError` |
 
-The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get`, `jget`, `getdel` and `getset`, and `False` for `delete`, `delete_if`, `jset`, `jdel`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if`, or a `check` that does not match, gives `False`, and so does `clients_kill` for a connection that is not open.
+The full list, one exception per code, is in the [API reference](api.md#server-return-codes). A few codes are turned into return values instead of exceptions: a missing key gives `None` (or `default`) for `get`, `jget`, `getdel`, `getex` and `getset`, and `False` for `delete`, `delete_if`, `jset`, `jdel`, `expire`, `expireat` and `persist`; a refused `setnx`, `cas` or `delete_if`, or a `check` that does not match, gives `False`, and so does `clients_kill` for a connection that is not open.
 
 Network failures raise `zestdb.ConnectionError`, with the subclasses `zestdb.TLSError` and `zestdb.TimeoutError`. They also inherit from Python's built-in `ConnectionError` and `TimeoutError`. `e.retryable` is `True` for these and for `RateLimitedError`.
 

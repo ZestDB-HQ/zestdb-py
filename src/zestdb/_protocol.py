@@ -1,5 +1,6 @@
 """Wire format: request framing, value quoting and reply parsing (see ZestDB docs/protocol.md)."""
 
+import base64
 import hashlib
 import json
 import re
@@ -25,9 +26,12 @@ def token(username: str, password: str) -> str:
 
 
 def encode_value(value: Any) -> str:
-    """A str is sent as is; anything else as JSON."""
+    """A str is sent as is, bytes too; anything else as JSON."""
     if isinstance(value, str):
         return value
+    if isinstance(value, bytes):
+        # A command is a str: the bytes that are not UTF-8 go through it as lone surrogates
+        return value.decode("utf-8", "surrogateescape")
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -53,10 +57,17 @@ def decode_value(text: str) -> Any:
         return text
 
 
+def decode_row(value: Any, *, raw: bool = False) -> Any:
+    """Decode a value of a row or of an event: a text, or `{"base64": ...}` if it is not UTF-8."""
+    if isinstance(value, dict):
+        return base64.b64decode(value["base64"])
+    return value if raw else decode_value(value)
+
+
 def build_frame(commands: list[str]) -> bytes:
     """One request: a 4-byte length, then each command as a 4-byte length and its bytes."""
     body = b"".join(
-        _LENGTH.pack(len(raw)) + raw for raw in (c.encode() for c in commands)
+        _LENGTH.pack(len(raw)) + raw for raw in (c.encode("utf-8", "surrogateescape") for c in commands)
     )
     return _LENGTH.pack(len(body)) + body
 
@@ -105,9 +116,7 @@ def parse_event(line: bytes, *, raw: bool) -> Event:
     try:
         obj = json.loads(text)
         kind = EventType(obj["event"])
-        value = obj["value"] if kind is EventType.SET else None
-        if value is not None and not raw:
-            value = decode_value(value)
+        value = decode_row(obj["value"], raw=raw) if kind is EventType.SET else None
         return Event(kind, obj["key"], value, obj["seq"])
     except (ValueError, KeyError, TypeError) as exc:
         raise ProtocolError(f"unexpected event: {text[:200]!r}") from exc
@@ -119,9 +128,12 @@ def _to_reply(obj: dict[str, Any], source: str) -> Reply:
         code = ReturnCode(code)
     except ValueError:
         pass  # a code from a newer server
+    response = obj.get("response", "")
+    if obj.get("encoding") == "base64":  # a value that is not UTF-8
+        response = base64.b64decode(response)
     return Reply(
         code,
-        obj.get("response", ""),
+        response,
         int(obj.get("affectedRows", 0)),
         _raw_response(obj, source),
     )

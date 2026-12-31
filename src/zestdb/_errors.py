@@ -133,7 +133,7 @@ class InvalidRegexError(RequestError):
 
 
 class InvalidLimitError(RequestError):
-    """108: `lim` is not followed by a whole number, or an option of `keys` / `getby` is unknown."""
+    """108: `lim` is not followed by a whole number, or an option of `keys`, `getby`, `take` or `jfind` is unknown."""
 
 
 class InvalidTtlError(RequestError):
@@ -148,13 +148,13 @@ class PayloadTooLargeError(RequestError):
     """111: the request exceeds 64 MiB (1 MiB before authentication), or its reply would.
 
     The client raises it before sending a request that is too large; the server would close the connection.
-    For a reply, read `keys()` and `get_by()` page by page. In a pipeline, the commands that follow 64 MiB
+    For a reply, read `keys()`, `get_by()` and `jfind()` page by page. In a pipeline, the commands that follow 64 MiB
     of replies are not run, and get it too.
     """
 
 
 class InvalidIncrementError(RequestError):
-    """112: the `incr` / `decr` increment is not an integer."""
+    """112: the `incr` / `decr` / `jincr` increment is not an integer."""
 
 
 class InvalidValueFormatError(RequestError):
@@ -162,7 +162,7 @@ class InvalidValueFormatError(RequestError):
 
 
 class InvalidPointerError(RequestError):
-    """114: `jget`, `jset` or `jdel` with an invalid JSON Pointer, or `jdel` on the whole document."""
+    """114: `jget`, `jset`, `jdel` or `jincr` with an invalid JSON Pointer, or `jdel` on the whole document."""
 
 
 class KeyNotFoundError(DataError):
@@ -178,19 +178,19 @@ class ValueTooLargeError(DataError):
 
 
 class EmptyValueError(DataError):
-    """203: the value is empty."""
+    """203: `user add` or `user passwd` with an empty password. A server that does not have `take` also refuses an empty value."""
 
 
 class JsonOnlyError(DataError):
-    """204: `jsonOnly` is enabled and the value is not valid JSON."""
+    """204: `jsonOnly` is enabled, or the command is `jset` or `jfind`, and the value is not valid JSON."""
 
 
 class NotAnIntegerError(DataError):
-    """205: `incr` / `decr` on a value that is not a 64-bit integer; it is left unchanged."""
+    """205: `incr` / `decr` / `jincr` on a value, or a field, that is not a 64-bit integer; it is left unchanged."""
 
 
 class IntegerOverflowError(DataError):
-    """206: `incr` / `decr` would leave the 64-bit integer range; the value is left unchanged."""
+    """206: `incr` / `decr` / `jincr` would leave the 64-bit integer range; the value is left unchanged."""
 
 
 class KeyExistsError(DataError):
@@ -210,24 +210,28 @@ class InvalidArchiveError(DataError):
 
 
 class TransactionConflictError(DataError):
-    """211: a `check` of a transaction failed, and nothing was applied. Read the values again and retry."""
+    """211: a `check`, `setnx`, `cas` or `delete_if` of a transaction failed, and nothing was applied. Read the values again and retry."""
 
     @property
     def index(self) -> int:
-        """The position of the failed `check` in the transaction, from 0."""
+        """The position of the command that failed in the transaction, from 0."""
         return int(self.response["index"])
 
 
 class NotJsonError(DataError):
-    """212: `jget`, `jset` or `jdel` on a value that is not JSON."""
+    """212: `jget`, `jset`, `jdel` or `jincr` on a value that is not JSON."""
 
 
 class PathNotFoundError(DataError):
-    """213: the pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False."""
+    """213: the pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False; `jincr()` raises it."""
 
 
 class HistoryLostError(DataError):
     """214: `observe()` cannot resume, the server no longer has every change since that position: observe without `resume`, then read the keys again."""
+
+
+class IndexNotFoundError(DataError):
+    """215: `jfind` with a prefix and a pointer that the server's `JsonIndexes` does not have."""
 
 
 class AuthenticationError(AccessError):
@@ -377,6 +381,7 @@ _BY_CODE: dict[int, type[ZestError]] = {
     212: NotJsonError,
     213: PathNotFoundError,
     214: HistoryLostError,
+    215: IndexNotFoundError,
     300: AuthenticationError,
     301: PermissionDeniedError,
     302: SessionRevokedError,

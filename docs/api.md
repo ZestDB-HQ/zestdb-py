@@ -173,7 +173,7 @@ client.get(key: str, default: Value = None, *, raw: bool = False) -> Value
 Return the value of `key`.
 
 Stored text that is valid JSON comes back decoded (`"42"` gives 42, an object gives a dict);
-any other text comes back as a str.
+any other text comes back as a str, and a value that is not UTF-8 as bytes.
 
 **Args**
 
@@ -192,7 +192,7 @@ Return True if `key` exists and has not expired.
 #### `client.check()`
 
 ```python
-client.check(key: str, expected: str | None) -> bool
+client.check(key: str, expected: str | bytes | None) -> bool
 ```
 
 Return True if the value of `key` equals `expected`. Changes nothing.
@@ -204,7 +204,7 @@ Return True if the value of `key` equals `expected`. Changes nothing.
 
 **Raises**
 
-- `TypeError`: `expected` is neither a str nor None.
+- `TypeError`: `expected` is not a str, bytes or None.
 
 #### `client.ttl()`
 
@@ -232,7 +232,7 @@ Return the number of live keys, or of the keys matching `pattern`. Values are no
 #### `client.keys()`
 
 ```python
-client.keys(match: Match | str | None = None, pattern: str | None = None, *, limit: int | None = None, after: str | None = None) -> list[str]
+client.keys(match: Match | str | None = None, pattern: str | None = None, *, limit: int | None = None, after: str | None = None, between: tuple[str, str] | None = None, reverse: bool = False) -> list[str]
 ```
 
 Return the live keys, sorted, or the keys matching `pattern`. Values are not read.
@@ -242,7 +242,9 @@ Return the live keys, sorted, or the keys matching `pattern`. Values are not rea
 - `match`: How `pattern` selects keys. Give both `match` and `pattern`, or neither.
 - `pattern`: The pattern, without whitespace.
 - `limit`: Return only the `limit` smallest keys.
-- `after`: Return only the keys that sort after this one: the last key of the previous page.
+- `after`: Return only the keys that sort after this one, or before it with `reverse`: the last key of the previous page.
+- `between`: Return only the keys from the first one to the second one, both included.
+- `reverse`: Return the last keys first; with `limit`, the `limit` largest ones.
 
 **Raises**
 
@@ -251,17 +253,19 @@ Return the live keys, sorted, or the keys matching `pattern`. Values are not rea
 #### `client.get_by()`
 
 ```python
-client.get_by(match: Match | str, pattern: str, *, limit: int | None = None, after: str | None = None) -> dict[str, Value]
+client.get_by(match: Match | str | None = None, pattern: str | None = None, *, limit: int | None = None, after: str | None = None, between: tuple[str, str] | None = None, reverse: bool = False) -> dict[str, Value]
 ```
 
 Return the entries whose key matches `pattern`, values decoded like `get()`.
 
 **Args**
 
-- `match`: How `pattern` selects keys.
+- `match`: How `pattern` selects keys. Without `match` and `pattern`, give one of the other options.
 - `pattern`: The pattern, without whitespace.
 - `limit`: Return only the entries of the `limit` smallest keys, sorted.
-- `after`: Return only the keys that sort after this one: the last key of the previous page.
+- `after`: Return only the keys that sort after this one, or before it with `reverse`: the last key of the previous page.
+- `between`: Return only the keys from the first one to the second one, both included.
+- `reverse`: Return the last keys first; with `limit`, the `limit` largest ones.
 
 **Raises**
 
@@ -287,6 +291,31 @@ Return a part of the JSON value of `key`, without receiving the rest.
 - `InvalidPointerError`: `pointer` does not start with `/`, or has a `~` not followed by `0` or `1`.
 - `NotJsonError`: The value of `key` is not JSON.
 
+#### `client.jfind()`
+
+```python
+client.jfind(prefix: str, pointer: str, value: Value, *, limit: int | None = None, after: str | None = None, between: tuple[str, str] | None = None, reverse: bool = False) -> dict[str, Value]
+```
+
+Return the entries whose JSON holds `value` at `pointer`, sorted by key, without reading the others.
+
+The server needs an index: an entry of its [`JsonIndexes`](https://github.com/ZestDB-HQ/ZestDB/blob/main/docs/configuration.md#json-indexes) with this `prefix` and this `pointer`.
+
+**Args**
+
+- `prefix`: The prefix of the index: only the keys that start with it are found.
+- `pointer`: The JSON Pointer of the index, such as `/address/city`.
+- `value`: A str, a number, a bool or None. Like in `jset()`, `"42"` is a text; 1 and 1.0 are different numbers.
+- `limit`: Return only the entries of the `limit` smallest keys.
+- `after`: Return only the keys that sort after this one, or before it with `reverse`.
+- `between`: Return only the keys from the first one to the second one, both included.
+- `reverse`: Return the last keys first.
+
+**Raises**
+
+- `IndexNotFoundError`: The server has no such index.
+- `PayloadTooLargeError`: The reply would exceed 64 MiB: read it [page by page](guide.md#reading-page-by-page), with `limit` and `after`.
+
 #### `client.info()`
 
 ```python
@@ -311,7 +340,7 @@ client.set(key: str, value: Value, *, ttl: Duration | None = None, expire_at: Ti
 
 Store `value` under `key`, replacing any previous value and TTL.
 
-A str is stored as is; any other value as JSON.
+A str is stored as is, and bytes too; any other value as JSON.
 
 **Args**
 
@@ -323,7 +352,6 @@ A str is stored as is; any other value as JSON.
 **Raises**
 
 - `ValueError`: Both `ttl` and `expire_at` are given.
-- `EmptyValueError`: `value` is the empty string.
 
 #### `client.setnx()`
 
@@ -346,7 +374,7 @@ True if the key was created, False if it already existed.
 #### `client.cas()`
 
 ```python
-client.cas(key: str, expected: str, new: Value) -> bool
+client.cas(key: str, expected: str | bytes, new: Value) -> bool
 ```
 
 Replace the value of `key` with `new` only if it currently equals `expected`.
@@ -365,7 +393,7 @@ True if the value was replaced, False if it differed.
 
 **Raises**
 
-- `TypeError`: `expected` is not a str.
+- `TypeError`: `expected` is neither a str nor bytes.
 
 #### `client.incr()`
 
@@ -408,7 +436,7 @@ Delete `key`. Return True if it existed.
 #### `client.delete_if()`
 
 ```python
-client.delete_if(key: str, expected: str) -> bool
+client.delete_if(key: str, expected: str | bytes) -> bool
 ```
 
 Delete `key` only if its value currently equals `expected`.
@@ -424,7 +452,7 @@ True if the key was deleted, False if its value differed or it did not exist.
 
 **Raises**
 
-- `TypeError`: `expected` is not a str.
+- `TypeError`: `expected` is neither a str nor bytes.
 
 #### `client.getdel()`
 
@@ -440,6 +468,48 @@ Delete `key` and return the value it had: only one client gets it.
 - `default`: Returned when the key does not exist or has expired. A stored `null` also gives None.
 - `raw`: Return the stored text exactly, without JSON decoding.
 
+#### `client.getex()`
+
+```python
+client.getex(key: str, seconds: Duration, default: Value = None, *, raw: bool = False) -> Value
+```
+
+Return the value of `key` and make it expire after `seconds`: a session that lasts as long as it is used.
+
+Needs the write role.
+
+**Args**
+
+- `key`: The key.
+- `seconds`: The new TTL, which replaces the current one.
+- `default`: Returned when the key does not exist or has expired. A stored `null` also gives None.
+- `raw`: Return the stored text exactly, without JSON decoding.
+
+#### `client.take()`
+
+```python
+client.take(match: Match | str | None = None, pattern: str | None = None, *, limit: int = 1, after: str | None = None, between: tuple[str, str] | None = None, reverse: bool = False) -> dict[str, Value]
+```
+
+Delete the first keys matching `pattern` and return their entries, sorted: two clients never get the same key.
+
+An empty dict means that no key is left. The entries are lost if the reply never arrives.
+
+**Args**
+
+- `match`: How `pattern` selects keys. Without `match` and `pattern`, give one of the other options.
+- `pattern`: The pattern, without whitespace.
+- `limit`: Take up to `limit` keys, together.
+- `after`: Take only the keys that sort after this one, or before it with `reverse`.
+- `between`: Take only the keys from the first one to the second one, both included.
+- `reverse`: Take the last keys, the last one first.
+
+**Raises**
+
+- `ReadFailedError`: A value is damaged on the server's disk: nothing was deleted, and `response` holds its key.
+- `ScriptingError`: An `after` trigger failed: the keys are deleted, and `response` holds their entries.
+- `PayloadTooLargeError`: The reply would exceed 64 MiB: nothing was deleted.
+
 #### `client.getset()`
 
 ```python
@@ -452,12 +522,8 @@ Store `value` under `key` like `set()`, removing any TTL, and return the value i
 
 - `key`: The key.
 - `value`: The new value, converted like in `set()`.
-- `default`: Returned when the key did not exist. A stored `null` also gives None.
+- `default`: Returned when the key did not exist, or held an empty value. A stored `null` also gives None.
 - `raw`: Return the replaced text exactly, without JSON decoding.
-
-**Raises**
-
-- `EmptyValueError`: `value` is the empty string.
 
 #### `client.jset()`
 
@@ -502,6 +568,30 @@ True if it was deleted, False if the key or that part does not exist.
 **Raises**
 
 - `InvalidPointerError`: `pointer` is empty, does not start with `/`, or has a `~` not followed by `0` or `1`.
+- `NotJsonError`: The value of `key` is not JSON.
+
+#### `client.jincr()`
+
+```python
+client.jincr(key: str, pointer: str, amount: int = 1) -> int
+```
+
+Atomically add `amount` to an integer of the JSON value of `key` and return the result.
+
+A missing field counts as 0. The rest and the TTL are kept.
+
+**Args**
+
+- `key`: The key.
+- `pointer`: A JSON Pointer, such as `/visits`.
+- `amount`: The increment, which may be negative.
+
+**Raises**
+
+- `KeyNotFoundError`: The key does not exist.
+- `PathNotFoundError`: The parent of that field does not exist.
+- `NotAnIntegerError`: The field is not a 64-bit integer.
+- `IntegerOverflowError`: The result would leave the 64-bit integer range.
 - `NotJsonError`: The value of `key` is not JSON.
 
 #### `client.expire()`
@@ -913,11 +1003,23 @@ Used as a context manager, a queue left unexecuted is discarded.
 
 | Method | Effect |
 | --- | --- |
-| `transaction.check(key: str, expected: str \| None)` | Apply the transaction only if the stored text of `key` equals `expected`, or, with None, if the key does not exist. |
+| `transaction.check(key: str, expected: str \| bytes \| None)` | Apply the transaction only if the stored text of `key` equals `expected`, or, with None, if the key does not exist. |
 | `transaction.set(key, value, *, ttl=None, expire_at=None)` | Queue a [`set()`](#clientset). |
 | `transaction.getset(key, value, default=None, *, raw=False)` | Queue a [`getset()`](#clientgetset). |
 | `transaction.delete(key)` | Queue a [`delete()`](#clientdelete). A missing key does not stop the transaction. |
 | `transaction.getdel(key, default=None, *, raw=False)` | Queue a [`getdel()`](#clientgetdel). A missing key does not stop the transaction. |
+| `transaction.setnx(key, value, *, ttl=None)` | Queue a [`setnx()`](#clientsetnx). An existing key stops the transaction. |
+| `transaction.cas(key, expected, new)` | Queue a [`cas()`](#clientcas). Another value stops the transaction. |
+| `transaction.delete_if(key, expected)` | Queue a [`delete_if()`](#clientdelete_if). A missing key or another value stops the transaction. |
+| `transaction.incr(key, amount=1)` | Queue an [`incr()`](#clientincr). |
+| `transaction.decr(key, amount=1)` | Queue a [`decr()`](#clientdecr). |
+| `transaction.jset(key, pointer, value)` | Queue a [`jset()`](#clientjset). A missing key or parent stops the transaction. |
+| `transaction.jdel(key, pointer)` | Queue a [`jdel()`](#clientjdel). A missing key or part stops the transaction. |
+| `transaction.jincr(key, pointer, amount=1)` | Queue a [`jincr()`](#clientjincr). A missing key or parent stops the transaction. |
+| `transaction.getex(key, seconds, default=None, *, raw=False)` | Queue a [`getex()`](#clientgetex). A missing key does not stop the transaction. |
+| `transaction.expire(key, seconds)` | Queue an [`expire()`](#clientexpire). A missing key does not stop the transaction. |
+| `transaction.expireat(key, when)` | Queue an [`expireat()`](#clientexpireat). A missing key does not stop the transaction. |
+| `transaction.persist(key)` | Queue a [`persist()`](#clientpersist). A missing key does not stop the transaction. |
 | `transaction.reset()` | Empty the queue without sending anything. |
 
 `len(transaction)` is the number of queued commands.
@@ -936,7 +1038,7 @@ error is in the list, as an exception: the transaction stays applied.
 
 **Raises**
 
-- `TransactionConflictError`: A `check` failed, and nothing was applied: read the values again and retry. Its `index` attribute is the position of the `check`, from 0.
+- `TransactionConflictError`: A `check`, `setnx`, `cas` or `delete_if` failed, and nothing was applied: read the values again and retry. Its `index` attribute is the position of that command, from 0.
 - `WalWriteFailedError`: The transaction was applied but may be lost if the server crashes.
 - `ZestError`: The server refused a command, the error's `command`, and nothing was applied.
 - `ConnectionError`: The connection failed: the transaction was applied entirely, or not at all.
@@ -1026,7 +1128,7 @@ Every enum is a `StrEnum` (`ReturnCode` is an `IntEnum`), so an equal str or int
 
 ### `zestdb.Match`
 
-How a pattern selects keys in `count`, `keys`, `get_by`, `set_by`, `delete_by` and `observe`.
+How a pattern selects keys in `count`, `keys`, `get_by`, `take`, `set_by`, `delete_by` and `observe`.
 
 | Member | Value | Meaning |
 | --- | --- | --- |
@@ -1042,8 +1144,8 @@ What happened to a key, in an `Event`.
 
 | Member | Value | Meaning |
 | --- | --- | --- |
-| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `jset`, `jdel`, `incr`, `set_by`, a transaction, a script... |
-| `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if`, `getdel`, `delete_by` or a transaction. |
+| `SET` | `"set"` | A value was written, by any command: `set`, `setnx`, `cas`, `getset`, `jset`, `jdel`, `jincr`, `incr`, `set_by`, a transaction, a script... |
+| `DELETE` | `"del"` | The key was deleted, by `delete`, `delete_if`, `getdel`, `take`, `delete_by` or a transaction. |
 | `EXPIRE` | `"expire"` | The key reached the end of its TTL. Only received when `on` asks for it. |
 
 ### `zestdb.Role`
@@ -1116,9 +1218,9 @@ One server reply, as returned by `Client.execute_command()`.
 **Attributes**
 
 - `code`: The return code; a plain int when the server sends a code this client does not know.
-- `response`: The decoded `response` field: a str, or a list or dict for bulk commands.
+- `response`: The decoded `response` field: a str, bytes for a value that is not UTF-8, or a list or dict for bulk commands.
 - `affected_rows`: The number of entries read or modified.
-- `raw_response`: The response exactly as the server sent it.
+- `raw_response`: The response exactly as the server sent it, in base64 for a value that is not UTF-8.
 
 #### `Reply.ok`
 
@@ -1317,28 +1419,29 @@ InsecureConnectionWarning (UserWarning)
 | 105 | `MissingArgumentsError` | `RequestError` | Not enough arguments. |
 | 106 | `InvalidModeError` | `RequestError` | `delete_by()` with an invalid mode, or a regex that is invalid, too complex or uses back-references. Also `observe` when `on` is empty, or when the server is too old for `"expire"`, several events or `resume`. |
 | 107 | `InvalidRegexError` | `RequestError` | Invalid mode, or a regex that is invalid, too complex, too slow or uses back-references. |
-| 108 | `InvalidLimitError` | `RequestError` | `lim` is not followed by a whole number, or an option of `keys` / `getby` is unknown. |
+| 108 | `InvalidLimitError` | `RequestError` | `lim` is not followed by a whole number, or an option of `keys`, `getby`, `take` or `jfind` is unknown. |
 | 109 | `InvalidTtlError` | `RequestError` | The TTL is not a positive integer. |
 | 110 | `MalformedBatchError` | `RequestError` | A command length in the request frame does not match its content. |
-| 111 | `PayloadTooLargeError` | `RequestError` | The request exceeds 64 MiB (1 MiB before authentication), or its reply would: read `keys()` and `get_by()` [page by page](guide.md#reading-page-by-page). In a pipeline, the commands that follow 64 MiB of replies are not run, and get it too. |
-| 112 | `InvalidIncrementError` | `RequestError` | The `incr` / `decr` increment is not an integer. |
+| 111 | `PayloadTooLargeError` | `RequestError` | The request exceeds 64 MiB (1 MiB before authentication), or its reply would: read `keys()`, `get_by()` and `jfind()` [page by page](guide.md#reading-page-by-page). In a pipeline, the commands that follow 64 MiB of replies are not run, and get it too. |
+| 112 | `InvalidIncrementError` | `RequestError` | The `incr` / `decr` / `jincr` increment is not an integer. |
 | 113 | `InvalidValueFormatError` | `RequestError` | A value is not between double quotes, something follows it, or the command has too many words. |
-| 114 | `InvalidPointerError` | `RequestError` | `jget`, `jset` or `jdel` with an invalid JSON Pointer, or `jdel` on the whole document. |
+| 114 | `InvalidPointerError` | `RequestError` | `jget`, `jset`, `jdel` or `jincr` with an invalid JSON Pointer, or `jdel` on the whole document. |
 | 200 | `KeyNotFoundError` | `DataError` | The key does not exist, was deleted or has expired. |
 | 201 | `InvalidKeyError` | `DataError` | The key is longer than `MaxKeySize`. |
 | 202 | `ValueTooLargeError` | `DataError` | The value is longer than `MaxValueSize`. |
-| 203 | `EmptyValueError` | `DataError` | The value is empty. |
-| 204 | `JsonOnlyError` | `DataError` | `jsonOnly` is enabled and the value is not valid JSON. |
-| 205 | `NotAnIntegerError` | `DataError` | `incr` / `decr` on a value that is not a 64-bit integer; it is left unchanged. |
-| 206 | `IntegerOverflowError` | `DataError` | `incr` / `decr` would leave the 64-bit integer range; the value is left unchanged. |
+| 203 | `EmptyValueError` | `DataError` | `user add` or `user passwd` with an empty password. A server that does not have `take` also refuses an empty value. |
+| 204 | `JsonOnlyError` | `DataError` | `jsonOnly` is enabled, or the command is `jset` or `jfind`, and the value is not valid JSON. |
+| 205 | `NotAnIntegerError` | `DataError` | `incr` / `decr` / `jincr` on a value, or a field, that is not a 64-bit integer; it is left unchanged. |
+| 206 | `IntegerOverflowError` | `DataError` | `incr` / `decr` / `jincr` would leave the 64-bit integer range; the value is left unchanged. |
 | 207 | `KeyExistsError` | `DataError` | `setnx` or `check` on an existing key. `setnx()` and `check()` return False instead; seen via `execute_command`. |
 | 208 | `ValueMismatchError` | `DataError` | `cas`, `delif` or `check` found another value. `cas()`, `delete_if()` and `check()` return False instead; seen via `execute_command`. |
 | 209 | `ArchiveNotFoundError` | `DataError` | `restore`: no such archive in `ArchiveStoragePath`. |
 | 210 | `InvalidArchiveError` | `DataError` | `restore`: the archive is unreadable or unsafe; the database is left unchanged. |
-| 211 | `TransactionConflictError` | `DataError` | A `check` of a transaction failed, and nothing was applied. Read the values again and retry. |
-| 212 | `NotJsonError` | `DataError` | `jget`, `jset` or `jdel` on a value that is not JSON. |
-| 213 | `PathNotFoundError` | `DataError` | The pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False. |
+| 211 | `TransactionConflictError` | `DataError` | A `check`, `setnx`, `cas` or `delete_if` of a transaction failed, and nothing was applied. Read the values again and retry. |
+| 212 | `NotJsonError` | `DataError` | `jget`, `jset`, `jdel` or `jincr` on a value that is not JSON. |
+| 213 | `PathNotFoundError` | `DataError` | The pointer leads nowhere. `jget()` returns its default instead, `jset()` and `jdel()` False; `jincr()` raises it. |
 | 214 | `HistoryLostError` | `DataError` | `observe()` cannot `resume`: the server no longer has every change since that position. Observe without `resume`, then read the keys again. |
+| 215 | `IndexNotFoundError` | `DataError` | `jfind` with a prefix and a pointer that the server's `JsonIndexes` does not have. |
 | 300 | `AuthenticationError` | `AccessError` | Wrong user or password, or the user is locked out for 60 s after 5 failures from this address. |
 | 301 | `PermissionDeniedError` | `AccessError` | The user's role does not allow this command, or the key is outside the user's `keyPrefix`. |
 | 302 | `SessionRevokedError` | `AccessError` | The user was deleted or its password changed; the connection is closed. |
@@ -1391,7 +1494,7 @@ InsecureConnectionWarning (UserWarning)
 
 | Alias | Type | Meaning |
 | --- | --- | --- |
-| `zestdb.Value` | `str \| int \| float \| bool \| dict[str, Any] \| list[Any] \| None` | A value sent to or read from the server. A non-str value is stored as JSON. |
+| `zestdb.Value` | `str \| bytes \| int \| float \| bool \| dict[str, Any] \| list[Any] \| None` | A value sent to or read from the server. A value that is neither a str nor bytes is stored as JSON. |
 | `zestdb.Key` | `str` | A key: a non-empty str without whitespace. |
 | `zestdb.Duration` | `int \| datetime.timedelta` | A relative duration: whole seconds, or a timedelta rounded up to the next second. |
 | `zestdb.Timestamp` | `int \| datetime.datetime` | An absolute date: milliseconds since the Unix epoch, or a timezone-aware datetime. |
